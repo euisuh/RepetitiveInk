@@ -4,6 +4,24 @@ RepetitiveInk is a MATLAB project focused on image manipulation, particularly wa
 
 ![cover](cover.jpg)
 
+## Run
+
+Requires MATLAB (Image Processing Toolbox for `imread`/`imwrite`; the detection section of `main.m` also uses Signal Processing Toolbox `xcorr`/`findpeaks`). From the repo root:
+
+```
+matlab -batch "main"
+```
+
+`main.m` loads `assets/input_image.tif`, injects the watermark, writes the cropped outputs to `assets/`, and extracts from the 25% crop.
+
+## Robustness
+
+```
+matlab -batch "robustness"
+```
+
+`robustness.m` injects the watermark, crops to the central 100/50/25/10/5% of width and height, extracts, and writes one metric per crop level to `results/robustness_results.csv`. The metric is character accuracy, 1 - edit distance / length of the original watermark (1.0 = exact recovery). The results file is not committed yet: it is generated only when the script is run with MATLAB. The recovered strings quoted in the Result section below come from the original manual runs, not from this script.
+
 ## Assumption
 
 - Input Image ([Appendix - Input Image](#input-image))
