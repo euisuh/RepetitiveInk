@@ -1,114 +1,104 @@
 # RepetitiveInk
 
-RepetitiveInk is a MATLAB project focused on image manipulation, particularly watermarking techniques. It employs sequential injection and repetition methods to embed watermarks into images, enhancing their security and authenticity.
+A MATLAB course project that hides a text watermark in the least significant
+bits of an image, repeating it across every pixel so it can still be read back
+after the image is cropped.
 
 ![cover](cover.jpg)
 
-## Assumption
+## How it works
 
-- Input Image ([Appendix - Input Image](#input-image))
-  - TIFF format / 960x600 / Works on RGB and grayscale.
-- Input Text (Watermark)
-  - String (~50 characters). Can work on longer ones
-  - Longer the watermark, bigger the chance of it getting lost during cropping
-- Output Image
-  - TIFF format / Various size / Depends on the Input Image
+`WatermarkProcessor.m` holds the image and does the embedding; `main.m` runs the
+whole experiment.
 
-## Approach
+1. **Encode.** The watermark string is converted to 7-bit ASCII and prefixed with
+   the marker `1010101`.
+2. **Inject.** Walking pixels in row, column, channel order, each 8-bit value gets
+   its least significant bit set to the next watermark bit. When the bits run out
+   the sequence starts again, so the watermark repeats over the whole image.
+3. **Crop.** The marked image is saved at full size and as centred crops keeping
+   50%, 25%, 10% and 5% of the width and height (`output100.tif` ... `output5.tif`).
+4. **Extract.** For each image row, LSBs are read until the marker appears, then
+   the next watermark-length bits are collected. If a row ends mid-watermark the
+   partial copy is kept. The longest copy found after a marker is joined with the
+   longest run of bits seen before a marker (the tail of a cut-off copy), which
+   lets a crop that never holds a full copy still recover the start and end of
+   the text.
+5. **Detect.** The last section of `main.m` autocorrelates the LSB stream of the
+   50% crop (`xcorr`, `findpeaks`) and prints the spacing between peaks, which
+   is the repetition period.
 
-- Sequential Injection / Repetition on the whole image
-  - LSB manipulation ([Appendix - Output Image #1](#output-image-1))
-  - MSB manipulation ([Appendix - Output Image #2](#output-image-2))
+Input assumptions: an 8-bit RGB or grayscale TIFF (the sample is 960x600 RGB)
+and a watermark of about 50 characters. Longer watermarks need larger crops to
+survive, because each image row must hold a full copy.
 
-1. Adding Marker to Watermark
+## Requirements
 
-- A marker is added to the watermark before embedding it into the image.
-- It serves as a delimiter to identify the start of the watermark during extraction
+- MATLAB (base functions only for inject/extract)
+- Signal Processing Toolbox for the detection section (`xcorr`, `findpeaks`)
 
-2. Iterating Through Pixels:
+## Run
 
-- Iterate through all pixels in the image.
-- Extract potential watermarks located after the marker.
+From the repository root in MATLAB:
 
-3. Handling Marker in the Middle:
+```matlab
+main
+```
 
-- If the marker is found in the middle of extracting a potential watermark:
-  1. Dispose of the current potential watermark.
-  2. Start the extraction process again to find the next potential watermark.
+This reads `assets/input_image.tif`, writes `output100.tif`, `output50.tif`,
+`output25.tif`, `output10.tif` and `output5.tif` to the current folder, prints
+the watermark extracted from `output25.tif` with injection and extraction times,
+and plots the autocorrelation of the 50% crop. To test another crop, change the
+file name in the `extract(...)` call in `main.m`.
 
-4. Selecting Final Watermark:
+## Results
 
-- After going through the whole image, analyze potential watermarks.
-- Choose the watermark with the maximum length
+From the author's original run (machine not recorded; timings will differ).
+Injected watermark: `Watermark and Copyright by Euisuh John Jeong` (44 characters,
+315 bits with the marker). Injection took about 10 seconds.
 
-## Result
+| Image kept | Size | Extracted watermark | Extract time |
+| --- | --- | --- | --- |
+| 100% | 960x600 | full text | 0.04 s |
+| 50% | 480x300 | full text | 0.02 s |
+| 25% | 240x150 | full text | 0.02 s |
+| 10% | 96x60 | `Watermark and Cop Euisuh John Jeong` | 0.4 s |
+| 5% | 48x30 | `Watermarohn Jeong` | 0.1 s |
 
-- Injected watermark `Watermark and Copyright by Euisuh John Jeong`
-  - Time taken to inject - 10 seconds
-- Original Image ([Appendix - Output Image #1](#output-image-1))
-  - Image is cropped by 50% of its original height and width.
-  - No problem retrieving the watermark.
-  - Time taken to extract - 0.04 seconds
-- Cropping 50% ([Appendix - Output Image #3](#output-image-3))
-  - Image is cropped by 50% of its original height and width.
-  - No problem retrieving the watermark.
-  - Even if the watermark is partially cropped, the algorithm starts to find the next marker and successfully retrieves the remaining watermark.
-  - Time taken to extract - 0.02 seconds
-- Cropping 25% ([Appendix - Output Image #5](#output-image-5))
-  - Image is cropped by 25% of its original height and width.
-  - No problem retrieving the watermark.
-  - Time taken to extract - 0.02 seconds
-- Cropping 10% ([Appendix - Output Image #4](#output-image-4))
-  - Image is cropped by 10% of its original height and width.
-  - Error occurred when retrieving the watermark `Watermark and Cop Euisuh John Jeong`
-    - Retrieves 15-20 characters from both front and back of the watermark
-  - Time taken to extract - 0.4 seconds
-- Cropping 5% ([Appendix - Output Image #6](#output-image-6))
-  - Image is cropped by 5% of its original height and width.
-  - Error occurred when retrieving the watermark `Watermarohn Jeong`
-    - Retrieves 7-10 characters from both front and back of the watermark
-  - Time taken to extract - 0.1 seconds
+At 10% and 5% a row (288 and 144 bits) is shorter than one watermark copy, so
+only the beginning and end are recovered: roughly 15-20 and 7-10 characters
+from each side.
 
-## Appendix
+The committed `assets/output100.tif`, `output50.tif` and `output25.tif` contain
+complete copies of the marker plus watermark in their LSBs (5485, 1114 and 215
+copies respectively, counted in pixel order); `output10.tif` and `output5.tif`
+contain none, as expected from the row lengths above.
 
-### Input Image
+## Sample images
+
+Input, 960x600 RGB (`assets/input_image.tif`):
 
 ![input-image](assets/input_image.jpg)
 
-TIFF format / 960x600 / RGB
-
-### Output Image 1
+LSB-marked output (`assets/output_lsb.tif`):
 
 ![output-lsb](assets/output_lsb.jpg)
 
-TIFF format / 960x600 / RGB / Sequential injection / Repetition / LSB manipulation
-
-### Output Image 2
+MSB-marked output (`assets/output_msb.tiff`). Setting the most significant bit
+changes pixel values by up to 128 (versus 1 for the LSB version):
 
 ![output-msb](assets/output_msb.jpg)
 
-TIFF format / 960x600 / RGB / Sequential injection / Repetition / MSB manipulation
+`output_lsb.tif` and `output_msb.tiff` come from an earlier version of the code
+with a different watermark; the MSB variant is not in this repository and
+`main.m` does not regenerate either file.
 
-### Output Image 3
+Centred crops of the LSB-marked image produced by `main.m`:
 
-![output-50](assets/output50.jpg)
+| 50% (480x300) | 25% (240x150) | 10% (96x60) | 5% (48x30) |
+| --- | --- | --- | --- |
+| ![output-50](assets/output50.jpg) | ![output-25](assets/output25.jpg) | ![output-10](assets/output10.jpg) | ![output-5](assets/output5.jpg) |
 
-TIFF format / 480x300 / RGB / Sequential injection / Repetition / MSB manipulation / Image cropped to preserve the central 50% of both width and height, maintaining the middle portion intact
+## License
 
-### Output Image 4
-
-![output-10](assets/output10.jpg)
-
-TIFF format / 96x30 / RGB / Sequential injection / Repetition / MSB manipulation / Image cropped to preserve the central 10% of both width and height, maintaining the middle portion intact
-
-### Output Image 5
-
-![output-25](assets/output25.jpg)
-
-TIFF format / 240x150 / RGB / Sequential injection / Repetition / MSB manipulation / Image cropped to preserve the central 25% of both width and height, maintaining the middle portion intact
-
-### Output Image 6
-
-![output-5](assets/output5.jpg)
-
-TIFF format / 48x30 / RGB / Sequential injection / Repetition / MSB manipulation / Image cropped to preserve the central 5% of both width and height, maintaining the middle portion intact
+MIT. See [`LICENSE`](LICENSE).

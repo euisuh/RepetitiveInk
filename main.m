@@ -2,8 +2,8 @@ clc
 clear
 close all
 
-% Change to your input image path
-imagePath = 'input_image.tif';
+% Input image path, relative to the repo root
+imagePath = 'assets/input_image.tif';
 % Create WatermarkProcessor that injects and extracts the watermark
 processor = WatermarkProcessor(imagePath);
 
