@@ -49,7 +49,23 @@ This reads `assets/input_image.tif`, writes `output100.tif`, `output50.tif`,
 `output25.tif`, `output10.tif` and `output5.tif` to the current folder, prints
 the watermark extracted from `output25.tif` with injection and extraction times,
 and plots the autocorrelation of the 50% crop. To test another crop, change the
-file name in the `extract(...)` call in `main.m`.
+file name in the `extractWatermark(...)` call in `main.m`.
+
+## Robustness
+
+From the repository root in MATLAB:
+
+```matlab
+robustness
+```
+
+`robustness.m` injects the same watermark, saves centred crops keeping 100%,
+50%, 25%, 10% and 5% of the width and height to temporary files, extracts from
+each and writes `results/robustness_results.csv` with one row per crop:
+character accuracy (1 - edit distance / 44, clipped at 0; 1.0 is exact
+recovery) and the recovered text. The CSV is not committed; it exists only
+after the script has been run. The extraction and decoding code it shares with
+`main.m` lives in `extractWatermark.m` and `wm2Char.m`.
 
 ## Results
 
