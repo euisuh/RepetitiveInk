@@ -1,5 +1,7 @@
 # RepetitiveInk
 
+> Early project (2024): MATLAB course project on least-significant-bit image watermarking. Kept for reference; not maintained.
+
 A MATLAB course project that hides a text watermark in the least significant
 bits of an image, repeating it across every pixel so it can still be read back
 after the image is cropped.
