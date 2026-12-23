@@ -1,8 +1,11 @@
-function watermarkData = wm2Char(extractedWatermark)
-    % Reshape the binary data
-    binaryData = reshape(extractedWatermark, 7, []).';
-    % Convert binary to decimal to character
-    watermarkData = char(bin2dec(binaryData)');
-    % Remove any trailing null characters (if present)
-    watermarkData = strtrim(watermarkData);
+function text = wm2Char(bits)
+    if mod(numel(bits), 7) ~= 0
+        error('RepetitiveInk:InvalidPayloadLength', 'ASCII payloads require seven bits per character.');
+    end
+    groups = reshape(bits, 7, []).';
+    known = all(groups ~= '?', 2);
+    text = repmat('?', 1, size(groups, 1));
+    if any(known)
+        text(known) = char(bin2dec(groups(known, :))).';
+    end
 end

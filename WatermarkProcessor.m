@@ -1,149 +1,58 @@
-classdef WatermarkProcessor < matlab.mixin.Copyable
+classdef WatermarkProcessor < handle
     properties
         image
     end
-    
+
     methods
         function obj = WatermarkProcessor(imagePath)
-            obj.image = (imread(imagePath));
+            obj.image = readCover(imagePath);
         end
 
         function inject(obj, watermark, marker)
-            watermark = strcat(marker, watermark);
-            [h, w, c] = size(obj.image);
-
-            if length(watermark) > h * w * c
-                error('Watermark too large for the image');
+            frame = [marker watermark];
+            validateattributes(frame, {'char'}, {'row', 'nonempty'});
+            if any(frame ~= '0' & frame ~= '1')
+                error('RepetitiveInk:InvalidBits', 'Watermark and marker must contain binary digits.');
             end
-            
-            obj.injectSequential(watermark);
+            if numel(frame) > numel(obj.image)
+                error('RepetitiveInk:ImageTooSmall', 'Watermark too large for the image.');
+            end
+            if ~isempty(marker) && numel(strfind([frame frame(1:numel(marker)-1)], marker)) ~= 1
+                error('RepetitiveInk:MarkerCollision', 'The frame header also occurs at another position in the repeated frame.');
+            end
+            obj.injectSequential(frame);
         end
-        
 
         function injectSequential(obj, watermark)
-            watermarkIndex = 1;
-            
-            % Iterate through the pixel
-            for row = 1:size(obj.image, 1)
-                for col = 1:size(obj.image, 2)
-                    for colorChannel = 1:size(obj.image, 3)
-                        % Get the value of the pixel
-                        pixel = obj.image(row, col, colorChannel);                            
-                        pixel = bitset(pixel, 1, str2double(watermark(watermarkIndex)));
-
-                        obj.image(row, col, colorChannel) = pixel;
-                        watermarkIndex = watermarkIndex + 1;
-                        
-                        % If there's no watermark remaining to inject
-                        if watermarkIndex > length(watermark)
-                            watermarkIndex = 1;
-                        end
-                    end
-                end
+            validateattributes(watermark, {'char'}, {'row', 'nonempty'});
+            if any(watermark ~= '0' & watermark ~= '1')
+                error('RepetitiveInk:InvalidBits', 'Watermark must contain binary digits.');
             end
+            pixels = permute(obj.image, [3 2 1]);
+            positions = mod(0:numel(pixels)-1, numel(watermark)) + 1;
+            bits = reshape(watermark(positions) == '1', size(pixels));
+            pixels = bitor(bitand(pixels, uint8(254)), uint8(bits));
+            obj.image = ipermute(pixels, [3 2 1]);
         end
-
 
         function saveImage(obj, outputPath, ratio)
-            switch ratio
-                case 100
-                    obj.saveImage100(outputPath);
-                case 50
-                    obj.saveImage50(outputPath);
-                case 25
-                    obj.saveImage25(outputPath);
-                case 10
-                    obj.saveImage10(outputPath);
-                case 5
-                    obj.saveImage5(outputPath);
-                otherwise
-                    obj.saveImage100(outputPath);
+            obj.saveCrop(outputPath, ratio / 100);
+        end
+
+        function saveCrop(obj, outputPath, fraction)
+            validateattributes(fraction, {'numeric'}, {'real', 'scalar', '>', 0, '<=', 1});
+            [~, ~, extension] = fileparts(outputPath);
+            if ~any(strcmpi(extension, {'.tif', '.tiff', '.png'}))
+                error('RepetitiveInk:LossyOutput', 'Output must be a TIFF or PNG file.');
             end
-        end
-
-
-        function saveImage100(obj, outputPath)
-            imwrite(obj.image, outputPath);
-        end
-        
-
-        function saveImage50(obj, outputPath)
-            % Calculate the region of interest (ROI)
-            width = size(obj.image, 2);
-            height = size(obj.image, 1);
-            
-            roiWidth = round(0.5 * width);
-            roiHeight = round(0.5 * height);
-            
-            startX = round((width - roiWidth) / 2) + 1;
-            startY = round((height - roiHeight) / 2) + 1;
-            
-            % Crop the central 50% of the image
-            croppedImage = obj.image(startY:startY + roiHeight - 1, ...
-                startX:startX + roiWidth - 1, :);
-            
-            % Save the cropped image
-            imwrite(croppedImage, outputPath);
-        end
-
-        
-        function saveImage25(obj, outputPath)
-            % Calculate the region of interest (ROI)
-            width = size(obj.image, 2);
-            height = size(obj.image, 1);
-            
-            roiWidth = round(0.25 * width);
-            roiHeight = round(0.25 * height);
-            
-            startX = round((width - roiWidth) / 2) + 1;
-            startY = round((height - roiHeight) / 2) + 1;
-            
-            % Crop the central 50% of the image
-            croppedImage = obj.image(startY:startY + roiHeight - 1, ...
-                startX:startX + roiWidth - 1, :);
-            
-            % Save the cropped image
-            imwrite(croppedImage, outputPath);
-        end
-
-
-        function saveImage10(obj, outputPath)
-            % Calculate the region of interest (ROI)
-            width = size(obj.image, 2);
-            height = size(obj.image, 1);
-            
-            roiWidth = round(0.1 * width);
-            roiHeight = round(0.1 * height);
-            
-            startX = round((width - roiWidth) / 2) + 1;
-            startY = round((height - roiHeight) / 2) + 1;
-            
-            % Crop the central 50% of the image
-            croppedImage = obj.image(startY:startY + roiHeight - 1, ...
-                startX:startX + roiWidth - 1, :);
-            
-            % Save the cropped image
-            imwrite(croppedImage, outputPath);
-        end
-
-
-        function saveImage5(obj, outputPath)
-            % Calculate the region of interest (ROI)
-            width = size(obj.image, 2);
-            height = size(obj.image, 1);
-            
-            roiWidth = round(0.05 * width);
-            roiHeight = round(0.05 * height);
-            
-            startX = round((width - roiWidth) / 2) + 1;
-            startY = round((height - roiHeight) / 2) + 1;
-            
-            % Crop the central 50% of the image
-            croppedImage = obj.image(startY:startY + roiHeight - 1, ...
-                startX:startX + roiWidth - 1, :);
-            
-            % Save the cropped image
-            imwrite(croppedImage, outputPath);
+            [height, width, ~] = size(obj.image);
+            kept = round(fraction * [height width]);
+            if any(kept == 0)
+                error('RepetitiveInk:EmptyCrop', 'Crop must retain at least one pixel in each dimension.');
+            end
+            start = round(([height width] - kept) / 2) + 1;
+            imwrite(obj.image(start(1):start(1)+kept(1)-1, ...
+                start(2):start(2)+kept(2)-1, :), outputPath);
         end
     end
 end
