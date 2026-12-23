@@ -18,7 +18,8 @@ processor.saveCrop('cropped.png', 0.25);
 text = extractText('cropped.png');
 ```
 
-Use opaque 8-bit RGB or grayscale inputs. Indexed images are rejected. Images are limited to 32 megapixels and
+Use opaque 8-bit RGB or grayscale inputs. Fully opaque RGBA PNGs also work.
+Indexed images are rejected. Images are limited to 32 megapixels and
 1,000,000 pixels per side. Text can contain 1–255 ASCII
 characters, including leading and trailing spaces. Save marked images as TIFF
 or PNG. The image must fit at least one frame.
@@ -31,40 +32,22 @@ The committed 50% legacy crop peaks at 315 bits.
 
 ## Frame and extraction
 
-Frame v1 writes this bit sequence in row, column, channel order, with
-the most significant bit first in each field.
-
-| Field | Encoding |
-| --- | --- |
-| Sync | `111100011010111001101001` |
-| Length | 8-bit ASCII character count |
-| Payload | 7 bits per ASCII character |
-| Checksum | CRC-8 over the length and payload bits, polynomial `0x07`, initial and final XOR values zero, no reflection |
-
-Extraction first checks for an exact repetition across the full image stream.
-For crops, it looks for sync and length, estimates the shift between rows,
-then votes at each frame position. Row-shift scores are shared across length
-candidates. Narrow crops can require testing every shift on a bounded row
-sample. If the row is narrower than the 32-bit header, images with at most
-4096 channel samples can also be searched for missing lengths. Crop voting has a shared search
-budget, so hard cases may exhaust the search before a valid frame is found.
-Uniform LSB streams are rejected early. When row
-shifts do not resolve the frame, extraction votes using rows whose headers
-identify their phase. It checks each proposed length and checksum, then
-requires a crop candidate to explain at least 85% of all observed bits,
-including rows without usable headers. Embedding
-rejects a frame if its sync and length repeat
-elsewhere in the frame, including across its end. A missing or invalid frame raises
+[FORMAT.md](FORMAT.md) describes frame v1, channel order, CRC, and crop recovery.
+Python and MATLAB rank candidate lengths by header frequency, then validate the
+best votes against the CRC and the whole crop. For rows narrower than the
+header, they try lengths and shifts on a bounded sample and confirm recovered
+frames against all rows. Search work is bounded and recovery depends on the
+bits present in the crop. A missing or invalid frame raises
 `RepetitiveInk:NoWatermark`.
 
-The committed TIFFs use the original 7-bit marker and have no length or
-checksum. Decode them with the known payload length:
+The committed TIFFs use the original 7-bit marker. Decode them with the known
+payload length.
 
 ```matlab
 text = wm2Char(extractWatermark('assets/output5.tif', 308, '1010101'));
 ```
 
-The legacy decoder requires agreement between repeated observations. Bits with
+Legacy extraction measures agreement over the whole crop. Bits with
 insufficient observations or tied votes become `?`, and any character
 containing an unknown bit becomes `?`. Use the framed API for new text.
 
@@ -80,8 +63,9 @@ rink extract assets/output5.tif --legacy-length 308
 ```
 
 The Python CLI reads and writes the same framed format as MATLAB. Both test
-suites use [frame v1 vectors](tests/frame-v1.txt), one binary frame per line
-for `U` and ` U ` respectively, and decode the committed legacy TIFFs.
+suites decode the committed legacy TIFFs. The browser, Python, and MATLAB
+also check the shared [frame vectors](tests/frame-v1.txt) and
+[crop fixtures](tests/fixtures/frames.json).
 Use `--marker` when a legacy image uses a marker other than `1010101`.
 Python returns ASCII text, so `--legacy-length` requires a multiple of seven.
 MATLAB’s `extractWatermark` returns bits and accepts any positive bit count.
@@ -119,8 +103,9 @@ python tools/benchmark.py --matlab > benchmark.csv
 ```
 
 The benchmark feeds both extractors the same generated fixtures and reports
-exact recovery, wrong text, or no watermark. It checks Python-embedded grayscale and RGB images, narrow and nested crops,
-an RGB image with 10% seeded LSB flips, and a corrupted checksum. Any mismatch
+exact recovery, wrong text, or no watermark. It checks Python-embedded
+grayscale and RGB images, narrow and nested crops, 1% and 5% LSB noise on RGB
+crops, 10% LSB noise on an RGB image, and a corrupted checksum. Any mismatch
 on these fixtures exits nonzero. JPEG re-encoding and resizing are informational.
 The second command requires MATLAB on `PATH` and runs in MATLAB CI.
 
@@ -136,8 +121,10 @@ decoder for externally cropped files with an unknown original width.
 To try locally with Node.js and Python:
 
 ```sh
-npx --yes --package=typescript@5.9.3 tsc --strict --target ES2022 --module ES2022 --outDir dist/demo demo/frame.ts
-node --test demo/frame.test.mjs
+npm ci
+npm run build
+npm run lint
+npm test
 cp demo/index.html demo/app.js dist/demo/
 cp assets/input_image.jpg dist/demo/sample.jpg
 python -m http.server 8000 --directory dist/demo

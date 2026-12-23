@@ -15,9 +15,12 @@ function [frame, agreement, budget] = voteFrame(rows, period, marker, offsets, s
     end
     frame = repmat('?', 1, period);
     agreement = 0;
+    if exhaustive && width < numel(marker)
+        shifts = [];
+    end
     for shift = shifts
         [candidate, score, budget] = shiftedVotes(rows, period, marker, shift, budget);
-        if ~exhaustive && score > 0
+        if ~exhaustive && score >= 0.85
             frame = candidate;
             agreement = score;
             return
@@ -32,7 +35,11 @@ function [frame, agreement, budget] = voteFrame(rows, period, marker, offsets, s
     end
 
     if exhaustive && width < period+15
-        sample = rows(1:min(height, max(32, ceil(4*period/width))), :);
+        sampleHeight = max(32, ceil(4*period/width));
+        if width < numel(marker)
+            sampleHeight = min(sampleHeight, floor(4096/width));
+        end
+        sample = rows(1:min(height, sampleHeight), :);
         sampleScore = 0;
         bestShift = [];
         for shift = 0:period-1
@@ -61,7 +68,7 @@ function [frame, agreement, budget] = voteFrame(rows, period, marker, offsets, s
     end
 
     % Fall back to rows that identify their own phase unambiguously.
-    if exhaustive && budget < numel(rows)
+    if width < numel(marker) || (exhaustive && budget < numel(rows))
         return
     end
     budget = budget-numel(rows);
@@ -73,11 +80,7 @@ function [frame, agreement, budget] = voteFrame(rows, period, marker, offsets, s
             votes = accumulate(votes, rows(row, :), period, 0, -phases);
         end
     end
-    total = sum(votes(:));
-    if exhaustive
-        total = numel(rows);
-    end
-    [candidate, score] = readVotes(votes, total);
+    [candidate, score] = readVotes(votes, numel(rows));
     if ~exhaustive || (score >= 0.85 && score > agreement && validFrame(candidate))
         frame = candidate;
         agreement = score;

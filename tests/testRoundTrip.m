@@ -145,14 +145,16 @@ end
 function testCropNarrowerThanHeader(testCase)
     output = testCase.TestData.output;
     for channels = [1 3]
-        imwrite(zeros(300, 401, channels, 'uint8'), output);
+        imwrite(zeros(1007, 401, channels, 'uint8'), output);
         processor = embedText(output, 'Hello world', output);
         width = 20;
         if channels == 3
             width = 10;
         end
-        imwrite(processor.image(8:107, 4:3+width, :), output);
-        verifyEqual(testCase, extractText(output), 'Hello world');
+        for height = [100 300 1000]
+            imwrite(processor.image(8:7+height, 4:3+width, :), output);
+            verifyEqual(testCase, extractText(output), 'Hello world');
+        end
     end
 end
 
@@ -233,4 +235,68 @@ function testRejectsUint16Tiff(testCase)
     output = testCase.TestData.output;
     imwrite(zeros(16, 47, 'uint16'), output);
     verifyError(testCase, @() extractText(output), 'RepetitiveInk:UnsupportedImage');
+end
+
+function testSharedCropsAndNoise(testCase)
+    output = testCase.TestData.output;
+    folder = fullfile(fileparts(mfilename('fullpath')), 'fixtures');
+    cases = jsondecode(fileread(fullfile(folder, 'frames.json')));
+    for k = 1:numel(cases)
+        fixture = cases(k);
+        file = fopen(fullfile(folder, [fixture.name '.bits']), 'rb');
+        closeFile = onCleanup(@() fclose(file));
+        packed = fread(file, inf, '*uint8').';
+        clear closeFile
+        bits = zeros(8, numel(packed), 'uint8');
+        for bit = 1:8
+            bits(bit, :) = bitget(packed, 9-bit);
+        end
+        bits = bits(1:3*fixture.width*fixture.height);
+        pixels = permute(reshape(bits, 3, fixture.width, fixture.height), [3 2 1]);
+        imwrite(pixels, output);
+        if isempty(fixture.text)
+            verifyError(testCase, @() extractText(output), 'RepetitiveInk:NoWatermark');
+        else
+            verifyEqual(testCase, extractText(output), fixture.text, fixture.name);
+        end
+    end
+end
+
+function testCropBelowTwoFrameBound(testCase)
+    frames = referenceFrames();
+    pixels = permute(reshape(uint8(char(frames(3)) == '1'), 3, 10, 3), [3 2 1]);
+    output = testCase.TestData.output;
+    imwrite(pixels, output);
+    verifyError(testCase, @() extractText(output), 'RepetitiveInk:NoWatermark');
+end
+
+function testOpaqueRgbaPngRoundTrip(testCase)
+    output = testCase.TestData.output;
+    input = fullfile(fileparts(output), 'rgba.png');
+    imwrite(zeros(16, 64, 3, 'uint8'), output);
+    processor = embedText(output, 'Hello world', output);
+    alpha = repmat(uint8(255), 16, 64);
+    imwrite(processor.image, input, 'Alpha', alpha);
+    verifyEqual(testCase, extractText(input), 'Hello world');
+    embedText(input, 'U', output);
+    verifyEqual(testCase, extractText(output), 'U');
+    alpha(1) = 254;
+    imwrite(processor.image, input, 'Alpha', alpha);
+    verifyError(testCase, @() extractText(input), 'RepetitiveInk:UnsupportedImage');
+end
+
+function testLegacyRejectsSparseMarkedRows(testCase)
+    output = testCase.TestData.output;
+    marker = '1110001';
+    pixels = zeros(1000, 56, 'uint8');
+    pixels(500:501, :) = repmat(uint8([marker dec2bin(double('B'), 7)] == '1'), 2, 4);
+    imwrite(pixels, output);
+    verifyError(testCase, @() extractWatermark(output, 7, marker), 'RepetitiveInk:NoWatermark');
+end
+
+function testWidePeriodDetection(testCase)
+    output = testCase.TestData.output;
+    imwrite(zeros(20, 65536, 3, 'uint8'), output);
+    embedText(output, 'U', output);
+    verifyEqual(testCase, detectPeriod(output), 47);
 end

@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -50,13 +51,17 @@ def fixtures(folder):
     with Image.open(embedded) as image:
         image.crop((0, 0, 376, 8)).save(folder / "nested.png")
 
-    Image.new("L", (47, 16)).save(source)
-    embed(source, "U", embedded)
-    with Image.open(embedded) as image:
-        pixels = np.array(image)
-    pixels[:, -1] ^= 1
-    Image.fromarray(pixels).save(folder / "bad-crc.png")
-    return cases + [("nested.png", nested), ("bad-crc.png", None)]
+    cases.append(("nested.png", nested))
+
+    shared = ROOT / "tests/fixtures"
+    for case in json.loads((shared / "frames.json").read_text()):
+        shape = (case["height"], case["width"], 3)
+        packed = np.frombuffer((shared / f"{case['name']}.bits").read_bytes(), dtype=np.uint8)
+        pixels = np.unpackbits(packed, count=int(np.prod(shape))).reshape(shape)
+        name = f"{case['name']}.png"
+        Image.fromarray(pixels).save(folder / name)
+        cases.append((name, case["text"]))
+    return cases
 
 
 def matlab_results(folder, cases):

@@ -1,0 +1,30 @@
+[
+  {
+    "name": "crop-noise-1",
+    "width": 1000,
+    "height": 800,
+    "sourceWidth": 3000,
+    "text": "Hello world"
+  },
+  {
+    "name": "crop-noise-5",
+    "width": 1000,
+    "height": 800,
+    "sourceWidth": 3000,
+    "text": "Hello world"
+  },
+  {
+    "name": "narrow-tall",
+    "width": 10,
+    "height": 1000,
+    "sourceWidth": 401,
+    "text": "Hello world"
+  },
+  {
+    "name": "bad-crc",
+    "width": 47,
+    "height": 16,
+    "sourceWidth": 47,
+    "text": null
+  }
+]

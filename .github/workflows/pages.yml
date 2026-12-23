@@ -16,10 +16,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
+      - run: npm ci
       - run: |
-          npx --yes --package=typescript@5.9.3 tsc --strict --target ES2022 --module ES2022 --outDir dist/demo demo/frame.ts
-          node --check demo/app.js
-          node --test demo/frame.test.mjs
+          npm run build
+          npm run lint
+          npm test
           cp demo/index.html demo/app.js dist/demo/
           cp assets/input_image.jpg dist/demo/sample.jpg
       - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

@@ -13,23 +13,24 @@ function text = extractText(inputPath)
         return
     end
 
-    lengths = false(1, 255);
+    hits = zeros(1, 256);
 
     for row = 1:size(rows, 1)
         starts = strfind(rowBits(row, :), marker);
-        for start = starts(starts+syncLength+7 <= size(rows, 2))
-            count = bin2dec(rowBits(row, start+syncLength:start+syncLength+7));
-            if count > 0
-                lengths(count) = true;
-            end
+        starts = starts(starts+syncLength+7 <= size(rows, 2));
+        if ~isempty(starts)
+            indices = starts(:) + syncLength + (0:7);
+            bits = rowBits(row, :);
+            counts = bin2dec(bits(indices));
+            hits = hits + accumarray(counts+1, 1, [256 1]).';
         end
     end
 
     maxCount = min(255, floor((floor(numel(rows)/2)-overhead)/7));
-    counts = find(lengths);
-    counts = counts(counts <= maxCount);
-    blind = isempty(counts) && size(rows, 2) < 32 && numel(rows) <= 4096;
-    if blind
+    counts = find(hits(2:maxCount+1));
+    [~, order] = sort(hits(counts+1), 'descend');
+    counts = counts(order);
+    if isempty(counts) && size(rows, 2) < 32
         counts = 1:maxCount;
     end
     bestAgreement = 0;

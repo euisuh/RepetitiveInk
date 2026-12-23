@@ -36,7 +36,7 @@ function readCrop(decode) {
     if (!decode) return;
 
     const crop = context.getImageData(x, y, width, height);
-    const text = extract(crop, canvas.width);
+    const text = extract(crop, canvas.width, period);
     result.textContent = text === null ? "No complete frame recovered." : `Recovered ${JSON.stringify(text)}`;
     if (period) {
         const counts = coverage(period, canvas.width, { x, y, width, height });
@@ -55,7 +55,7 @@ function readCrop(decode) {
 }
 
 async function load(blob) {
-    const image = await createImageBitmap(blob);
+    const image = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
     try {
         if (image.width * image.height > 4_000_000 || Math.max(image.width, image.height) > 8192) {
             throw new Error("Choose an image up to 4 megapixels and 8192 pixels per side.");

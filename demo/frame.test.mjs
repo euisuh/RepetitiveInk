@@ -37,3 +37,39 @@ test("checks coverage, narrow crop recovery and CRC", () => {
     for (let bit = 46; bit < 141; bit += 47) corrupt.data[bit + Math.floor(bit / 3)] ^= 1;
     assert.equal(extract(corrupt), null);
 });
+
+test("decodes shared noisy and narrow crops and rejects a bad CRC", () => {
+    const folder = new URL("../tests/fixtures/", import.meta.url);
+    const cases = JSON.parse(readFileSync(new URL("frames.json", folder), "utf8"));
+    for (const { name, width, height, sourceWidth, text } of cases) {
+        const packed = readFileSync(new URL(name + ".bits", folder));
+        const pixels = image(width, height);
+        for (let bit = 0; bit < 3 * width * height; bit++) {
+            pixels.data[bit + Math.floor(bit / 3)] = (packed[bit >> 3] >> (7 - bit % 8)) & 1;
+        }
+        assert.equal(extract(pixels, sourceWidth), text, name);
+    }
+});
+
+test("rejects crop voting below two frames while allowing an exact single frame", () => {
+    const vectors = readFileSync(new URL("../tests/frame-v1.txt", import.meta.url), "utf8").trim().split(/\r?\n/);
+    const crop = image(10, 3);
+    for (const [bit, value] of [...vectors[2]].entries()) {
+        crop.data[bit + Math.floor(bit / 3)] = Number(value);
+    }
+    assert.equal(extract(crop, 11), null);
+    const full = image(16, 1);
+    embed(full, "U");
+    assert.equal(extract(full), "U");
+});
+
+test("uses the known period when a 33-bit row contains no header", () => {
+    const source = image(401, 100);
+    const period = embed(source, "Hello world");
+    const cropped = image(11, 100);
+    for (let row = 0; row < cropped.height; row++) {
+        const start = (row * source.width + 3) * 4;
+        cropped.data.set(source.data.subarray(start, start + cropped.width * 4), row * cropped.width * 4);
+    }
+    assert.equal(extract(cropped, source.width, period), "Hello world");
+});

@@ -5,7 +5,10 @@ function [period, correlation, lags] = detectPeriod(inputPath)
     fftLength = 2^nextpow2(2*width-1);
     power = zeros(1, fftLength);
     energy = zeros(1, width);
-    batchSize = 32;
+    % Allow for the complex spectrum, FFT temporaries, and real batch arrays.
+    batchBudget = 512 * 2^20;
+    bytesPerRow = 48*fftLength + 24*width;
+    batchSize = max(1, min(32, floor(batchBudget/bytesPerRow)));
     for first = 1:batchSize:height
         batch = double(rows(first:min(first+batchSize-1, height), :));
         batch = batch - mean(batch, 2);

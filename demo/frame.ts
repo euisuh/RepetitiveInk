@@ -49,13 +49,14 @@ export function coverage(period: number, sourceWidth: number, crop: Crop): Uint3
     return counts;
 }
 
-export function extract(image: Pixels, sourceWidth = image.width): string | null {
+export function extract(image: Pixels, sourceWidth = image.width, knownPeriod = 0): string | null {
     const width = image.width * 3;
     const stride = sourceWidth * 3;
     const size = width * image.height;
     const read = (index: number) => image.data[index + Math.floor(index / 3)] & 1;
     let budget = 2_000_000 + 8 * size;
-    const lengths = new Set<number>();
+    const hits = new Map<number, number>();
+    const knownCount = (knownPeriod - 40) / 7;
     let window = 0;
     const header = parseInt(sync, 2);
 
@@ -68,10 +69,30 @@ export function extract(image: Pixels, sourceWidth = image.width): string | null
             (stride !== width && (column < 23 || column + 8 >= width))) continue;
         let count = 0;
         for (let bit = 1; bit <= 8; bit++) count = (count << 1) | read(index + bit);
-        if (count && 40 + 7 * count <= size) lengths.add(count);
+        const start = index - 23;
+        const period = 40 + 7 * count;
+        if (!count) continue;
+        if (stride === width && start < period && start + period <= size) {
+            let bits = "";
+            for (let bit = start; bit < start + period; bit++) bits += read(bit);
+            const text = decode(bits);
+            if (text !== null) {
+                let bit = period;
+                while (bit < size && read(bit) === read(bit - period)) bit++;
+                if (bit === size) return text;
+            }
+        }
+        if (period <= size / 2) hits.set(count, (hits.get(count) ?? 0) + 1);
     }
-    if (!lengths.size && stride !== width && width < 32) {
-        for (let count = 1; count <= 255 && 40 + 7 * count <= size; count++) lengths.add(count);
+    const lengths: number[] = [];
+    if (Number.isInteger(knownCount) && knownCount >= 1 && knownCount <= 255 && knownPeriod <= size / 2) {
+        lengths.push(knownCount);
+        hits.delete(knownCount);
+    }
+    const ranked = [...hits.entries()].sort((a, b) => b[1] - a[1]);
+    lengths.push(...ranked.map(([count]) => count));
+    if (!lengths.length && stride !== width && width < 32) {
+        for (let count = 1; count <= 255 && 40 + 7 * count <= size / 2; count++) lengths.push(count);
     }
     let best: string | null = null;
     let agreement = 0;
@@ -90,7 +111,8 @@ export function extract(image: Pixels, sourceWidth = image.width): string | null
         let bits = "";
         let matches = 0;
         for (let position = 0; position < period; position++) {
-            bits += zeros[position] === ones[position] ? "?" : Number(ones[position] > zeros[position]);
+            bits += zeros[position] + ones[position] < 2 || zeros[position] === ones[position]
+                ? "?" : Number(ones[position] > zeros[position]);
             matches += Math.max(ones[position], zeros[position]);
         }
         if (matches / size < 0.85 || matches <= agreement || bits.includes("?")) continue;
@@ -98,16 +120,20 @@ export function extract(image: Pixels, sourceWidth = image.width): string | null
         const wrapped = bits + bits.slice(0, 31);
         const start = wrapped.indexOf(marker);
         if (start < 0 || wrapped.indexOf(marker, start + 1) >= 0) continue;
-        const aligned = bits.slice(start) + bits.slice(0, start);
-        let text = "";
-        for (let bit = 32; bit < period - 8; bit += 7) {
-            text += String.fromCharCode(parseInt(aligned.slice(bit, bit + 7), 2));
-        }
-        if (frame(text) === aligned) {
+        const text = decode(bits.slice(start) + bits.slice(0, start));
+        if (text !== null) {
             best = text;
             agreement = matches;
             if (matches === size) break;
         }
     }
     return best;
+}
+
+function decode(bits: string): string | null {
+    let text = "";
+    for (let bit = 32; bit < bits.length - 8; bit += 7) {
+        text += String.fromCharCode(parseInt(bits.slice(bit, bit + 7), 2));
+    }
+    return frame(text) === bits ? text : null;
 }

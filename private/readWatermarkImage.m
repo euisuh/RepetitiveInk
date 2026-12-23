@@ -6,7 +6,7 @@ function image = readWatermarkImage(path)
     end
     if any(strcmpi(info(1).Format, {'png', 'ico', 'cur'}))
         [image, map, alpha] = imread(path);
-        if ~isempty(alpha)
+        if ~isempty(alpha) && (~isa(alpha, 'uint8') || any(alpha(:) ~= 255))
             error('RepetitiveInk:UnsupportedImage', 'Image transparency is unsupported.');
         end
     else

@@ -1,6 +1,7 @@
 """Python implementation of the RepetitiveInk frame format."""
 
 import argparse
+from collections import Counter
 import re
 from pathlib import Path
 
@@ -31,7 +32,7 @@ def _pixels(path):
     with Image.open(path) as image:
         if max(image.size) > 1_000_000 or image.width * image.height > 32_000_000:
             raise ValueError("Image exceeds the supported dimensions")
-        if image.mode not in {"L", "RGB"} or "transparency" in image.info:
+        if image.mode not in {"L", "RGB", "RGBA"} or "transparency" in image.info:
             raise ValueError("Use an opaque 8-bit grayscale or RGB image")
         if image.format == "PNG":
             # Pillow can expose a 16-bit RGB PNG as RGB before decoding.
@@ -44,6 +45,10 @@ def _pixels(path):
         if image.format == "TIFF" and any(
                 depth != 8 for depth in image.tag_v2.get(258, (1,))):
             raise ValueError("Use an opaque 8-bit grayscale or RGB image")
+        if image.mode == "RGBA":
+            if image.getchannel("A").getextrema() != (255, 255):
+                raise ValueError("Use an opaque 8-bit grayscale or RGB image")
+            image = image.convert("RGB")
         return np.array(image)
 
 
@@ -155,17 +160,22 @@ def _vote(rows, period, marker, correlations=None, budget=None):
     if exhaustive and width >= period and width % period not in shifts:
         shifts.append(width % period)
     best_frame, best_score = b"?" * period, 0
+    if exhaustive and width < len(marker):
+        shifts = []
     for shift in shifts:
         frame, agreement = shifted(rows, shift)
-        if not exhaustive and agreement:
+        if not exhaustive and agreement >= MIN_AGREEMENT:
             return frame, agreement
-        if agreement > best_score and _decode(frame) is not None:
+        if exhaustive and agreement > best_score and _decode(frame) is not None:
             best_frame, best_score = frame, agreement
             if agreement == 1:
                 return frame, agreement
 
     if exhaustive and width < period + 15:
-        sample = rows[:max(32, (4 * period + width - 1) // width)]
+        sample_height = max(32, (4 * period + width - 1) // width)
+        if width < len(marker):
+            sample_height = min(sample_height, BLIND_SEARCH_BITS // width)
+        sample = rows[:sample_height]
         sample_score, best_shift = 0, None
         for shift in range(period):
             if budget[0] < sample.size:
@@ -182,6 +192,8 @@ def _vote(rows, period, marker, correlations=None, budget=None):
                 if agreement == 1:
                     return frame, agreement
 
+    if width < len(marker):
+        return best_frame, best_score
     if exhaustive:
         if budget[0] < rows.size:
             return best_frame, best_score
@@ -191,7 +203,7 @@ def _vote(rows, period, marker, correlations=None, budget=None):
         phases = {start % period for start in _starts((row + ord("0")).tobytes(), marker)}
         if len(phases) == 1:
             accumulate(votes, row[None, :], 0, -phases.pop())
-    frame, agreement = read_votes(votes, rows.size if exhaustive else votes.sum())
+    frame, agreement = read_votes(votes, rows.size)
     if exhaustive and (agreement < MIN_AGREEMENT or agreement <= best_score
                        or _decode(frame) is None):
         return best_frame, best_score
@@ -221,16 +233,15 @@ def extract(input_path, legacy_length=None, marker="1010101"):
         text = _exact_text(bits.tobytes())
         if text is not None:
             return text
-        lengths = set()
+        hits = Counter()
         for row in bits:
             row = row.tobytes()
             for start in _starts(row, SYNC):
                 if start + 32 <= len(row):
-                    lengths.add(int(row[start + 24:start + 32], 2))
+                    hits[int(row[start + 24:start + 32], 2)] += 1
         max_count = min(255, (rows.size // 2 - OVERHEAD) // 7)
-        lengths = sorted(count for count in lengths if 1 <= count <= max_count)
-        blind = not lengths and rows.shape[1] < 32 and rows.size <= BLIND_SEARCH_BITS
-        if blind:
+        lengths = [count for count, _ in hits.most_common() if 1 <= count <= max_count]
+        if not lengths and rows.shape[1] < 32:
             lengths = range(1, max_count + 1)
         best_text, best_agreement = None, 0
         # shortcut: finite search can miss a late candidate, raise the budget if recovery requires it.

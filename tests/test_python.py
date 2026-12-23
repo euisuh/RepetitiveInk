@@ -32,7 +32,7 @@ class InteroperabilityTests(unittest.TestCase):
 
     def test_frame_vectors(self):
         vectors = (ROOT / "tests/frame-v1.txt").read_text().splitlines()
-        for text, vector in zip(("U", " U "), vectors, strict=True):
+        for text, vector in zip(("U", " U "), vectors[:2], strict=True):
             with self.subTest(text=text):
                 bits = np.array([[int(bit) for bit in vector]], dtype=np.uint8)
                 Image.fromarray(bits).save(self.input)
@@ -41,6 +41,13 @@ class InteroperabilityTests(unittest.TestCase):
                 embed(self.input, text, self.output)
                 with Image.open(self.output) as marked:
                     np.testing.assert_array_equal(np.asarray(marked), bits)
+
+    def test_crop_below_two_frame_bound(self):
+        vector = (ROOT / "tests/frame-v1.txt").read_text().splitlines()[2]
+        pixels = np.array(list(vector), dtype=np.uint8).reshape(3, 10, 3)
+        Image.fromarray(pixels).save(self.input)
+        with self.assertRaisesRegex(ValueError, "No complete watermark"):
+            extract(self.input)
 
     def test_committed_legacy_crops(self):
         for ratio in (100, 50, 25, 10, 5):
@@ -73,12 +80,27 @@ class InteroperabilityTests(unittest.TestCase):
 
     def test_crop_narrower_than_header(self):
         for mode, width in (("L", 20), ("RGB", 10)):
-            with self.subTest(mode=mode):
-                Image.new(mode, (401, 300)).save(self.input)
-                embed(self.input, "Hello world", self.output)
-                with Image.open(self.output) as marked:
-                    marked.crop((3, 7, 3 + width, 107)).save(self.input)
-                self.assertEqual(extract(self.input), "Hello world")
+            Image.new(mode, (401, 1007)).save(self.input)
+            embed(self.input, "Hello world", self.output)
+            for height in (100, 300, 1000):
+                with self.subTest(mode=mode, height=height):
+                    with Image.open(self.output) as marked:
+                        marked.crop((3, 7, 3 + width, 7 + height)).save(self.input)
+                    self.assertEqual(extract(self.input), "Hello world")
+
+    def test_opaque_rgba_png_round_trip(self):
+        Image.new("RGB", (64, 16)).save(self.input)
+        embed(self.input, "Hello world", self.output)
+        with Image.open(self.output) as image:
+            rgba = image.convert("RGBA")
+        rgba.save(self.input)
+        self.assertEqual(extract(self.input), "Hello world")
+        embed(self.input, "U", self.output)
+        self.assertEqual(extract(self.output), "U")
+        rgba.putpixel((0, 0), (0, 0, 0, 254))
+        rgba.save(self.input)
+        with self.assertRaisesRegex(ValueError, "opaque 8-bit"):
+            extract(self.input)
 
     def test_rejects_16_bit_rgb_png(self):
         def chunk(kind, data):
@@ -148,7 +170,8 @@ class InteroperabilityTests(unittest.TestCase):
         result = subprocess.run([sys.executable, ROOT / "tools/benchmark.py"],
                                 check=True, capture_output=True, text=True)
         cases = {row["fixture"]: row for row in csv.DictReader(result.stdout.splitlines())}
-        for name in ("full.png", "narrow.png", "nested.png", "python-rgb.png", "noise-10.png"):
+        for name in ("full.png", "narrow.png", "nested.png", "python-rgb.png", "noise-10.png",
+                     "crop-noise-1.png", "crop-noise-5.png", "narrow-tall.png"):
             self.assertEqual(cases[name]["python"], "exact")
         self.assertEqual(cases["bad-crc.png"]["python"], "no_watermark")
         self.assertEqual(cases["resize.png"]["expected"], "informational")
@@ -175,6 +198,15 @@ class InteroperabilityTests(unittest.TestCase):
         Image.fromarray(pixels).save(self.input)
         with self.assertRaisesRegex(ValueError, "No complete watermark"):
             extract(self.input)
+
+    def test_legacy_rejects_sparse_marked_rows(self):
+        marker = "1110001"
+        frame = marker + f"{ord('B'):07b}"
+        pixels = np.zeros((1000, 56), dtype=np.uint8)
+        pixels[499:501] = np.array(list(frame * 4), dtype=np.uint8)
+        Image.fromarray(pixels).save(self.input)
+        with self.assertRaisesRegex(ValueError, "No complete watermark"):
+            extract(self.input, legacy_length=7, marker=marker)
 
     def test_wide_votes_are_batched(self):
         marker = b"11110001101011100110100100000001"
