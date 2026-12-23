@@ -252,6 +252,25 @@ class InteroperabilityTests(unittest.TestCase):
                   patch.object(sys, "stdout", io.StringIO())):
                 self.assertEqual(main(), expected)
 
+    def test_benchmark_checks_results_from_separate_matlab_run(self):
+        command = [sys.executable, str(ROOT / "tools/benchmark.py")]
+        folder = self.directory / "benchmark"
+        subprocess.run([*command, "--prepare-matlab", folder], check=True)
+        self.assertTrue((folder / "compare_extractors.m").is_file())
+        report = subprocess.check_output(command, text=True)
+        rows = list(csv.DictReader(io.StringIO(report)))
+        results = [f"rink-bench {row['python']}\n" for row in rows]
+        output = folder / "matlab.txt"
+        for lines, expected in ((results, 0), (["rink-bench wrong\n", *results[1:]], 1),
+                                (results[:-1], 1)):
+            with self.subTest(expected=expected, lines=len(lines)):
+                output.write_text("".join(lines))
+                run = subprocess.run([*command, "--matlab-results", folder],
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode, expected, run.stderr)
+                if len(lines) < len(results):
+                    self.assertIn("MATLAB did not report a result for every fixture", run.stderr)
+
     def test_rejects_oversized_dimensions_before_loading(self):
         with (patch.object(Image, "open") as opened,
               patch("repetitiveink.np.array") as array,

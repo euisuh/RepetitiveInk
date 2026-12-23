@@ -107,7 +107,8 @@ exact recovery, wrong text, or no watermark. It checks Python-embedded
 grayscale and RGB images, narrow and nested crops, 1% and 5% LSB noise on RGB
 crops, 10% LSB noise on an RGB image, and a corrupted checksum. Any mismatch
 on these fixtures exits nonzero. JPEG re-encoding and resizing are informational.
-The second command requires MATLAB on `PATH` and runs in MATLAB CI.
+The second command requires licensed MATLAB on `PATH`. MATLAB CI runs the same
+benchmark through the MathWorks action, which provides the runner license.
 
 ## Browser demo
 

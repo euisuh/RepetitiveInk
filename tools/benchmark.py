@@ -1,6 +1,7 @@
 """Compare Python and MATLAB extraction on identical image files."""
 
 import argparse
+from contextlib import nullcontext
 import csv
 import json
 from pathlib import Path
@@ -64,11 +65,12 @@ def fixtures(folder):
     return cases
 
 
-def matlab_results(folder, cases):
-    def quote(path):
-        return "'" + str(path).replace("'", "''") + "'"
+def quote(path):
+    return "'" + str(path).replace("'", "''") + "'"
 
-    lines = []
+
+def write_matlab_script(folder, cases):
+    lines = [f"addpath({quote(ROOT)});"]
     for name, expected in cases:
         chars = " ".join(str(ord(char)) for char in (expected or ""))
         lines.extend([
@@ -88,11 +90,20 @@ def matlab_results(folder, cases):
         ])
     script = folder / "compare_extractors.m"
     script.write_text("\n".join(lines) + "\n")
+    return script
+
+
+def matlab_results(folder, cases):
+    script = write_matlab_script(folder, cases)
     result = subprocess.run(
-        ["matlab", "-batch", f"addpath({quote(ROOT)}); run({quote(script)})"],
+        ["matlab", "-batch", f"run({quote(script)})"],
         check=True, stdout=subprocess.PIPE, text=True,
     )
-    statuses = [line.removeprefix("rink-bench ") for line in result.stdout.splitlines()
+    return parse_matlab_results(result.stdout, cases)
+
+
+def parse_matlab_results(output, cases):
+    statuses = [line.removeprefix("rink-bench ") for line in output.splitlines()
                 if line.startswith("rink-bench ")]
     if len(statuses) != len(cases):
         raise RuntimeError("MATLAB did not report a result for every fixture")
@@ -101,15 +112,34 @@ def matlab_results(folder, cases):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--matlab", action="store_true", help="Also run MATLAB in batch mode")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--matlab", action="store_true", help="Also run MATLAB in batch mode")
+    modes.add_argument("--prepare-matlab", type=Path, metavar="DIR",
+                       help="Write fixtures and a MATLAB script for a separate runner")
+    modes.add_argument("--matlab-results", type=Path, metavar="DIR",
+                       help="Compare against matlab.txt from the prepared directory")
     args = parser.parse_args()
-    writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["fixture", "expected", "python"] + (["matlab"] if args.matlab else []))
-    failed = False
-    with TemporaryDirectory() as directory:
-        folder = Path(directory)
+    if args.prepare_matlab:
+        folder = args.prepare_matlab.resolve()
+        folder.mkdir()
         cases = fixtures(folder)
-        matlab = matlab_results(folder, cases) if args.matlab else [None] * len(cases)
+        write_matlab_script(folder, cases)
+        (folder / "cases.json").write_text(json.dumps(cases))
+        return 0
+
+    compare_matlab = args.matlab or args.matlab_results is not None
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(["fixture", "expected", "python"] + (["matlab"] if compare_matlab else []))
+    failed = False
+    directory_context = nullcontext(args.matlab_results) if args.matlab_results else TemporaryDirectory()
+    with directory_context as directory:
+        folder = Path(directory)
+        if args.matlab_results:
+            cases = json.loads((folder / "cases.json").read_text())
+            matlab = parse_matlab_results((folder / "matlab.txt").read_text(), cases)
+        else:
+            cases = fixtures(folder)
+            matlab = matlab_results(folder, cases) if args.matlab else [None] * len(cases)
         for (name, expected), matlab_status in zip(cases, matlab, strict=True):
             try:
                 actual = "exact" if extract(folder / name) == expected else "wrong"
@@ -120,9 +150,9 @@ def main():
             target = "exact" if expected is not None else "no_watermark"
             if name in INFORMATIONAL:
                 target = "informational"
-            elif actual != target or (args.matlab and matlab_status != target):
+            elif actual != target or (compare_matlab and matlab_status != target):
                 failed = True
-            writer.writerow([name, target, actual] + ([matlab_status] if args.matlab else []))
+            writer.writerow([name, target, actual] + ([matlab_status] if compare_matlab else []))
 
     return int(failed)
 

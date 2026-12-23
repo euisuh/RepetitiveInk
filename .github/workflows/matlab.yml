@@ -18,7 +18,15 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install .
-      - run: python tools/benchmark.py --matlab
+      - run: python tools/benchmark.py --prepare-matlab "$RUNNER_TEMP/rink-benchmark"
+      - name: Run MATLAB benchmark with automatic licensing
+        uses: matlab-actions/run-command@v2
+        with:
+          command: >-
+            folder = fullfile(getenv('RUNNER_TEMP'), 'rink-benchmark');
+            output = evalc("run(fullfile(folder, 'compare_extractors.m'))");
+            writelines(splitlines(string(output)), fullfile(folder, 'matlab.txt'));
+      - run: python tools/benchmark.py --matlab-results "$RUNNER_TEMP/rink-benchmark"
   python:
     runs-on: ubuntu-latest
     strategy:
