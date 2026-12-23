@@ -1,11 +1,14 @@
 """Verify the CLI's wire format against MATLAB's vectors and legacy TIFFs."""
 
 import csv
+import io
 from pathlib import Path
+import runpy
 import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import perf_counter
 import unittest
 from unittest.mock import patch
 import zlib
@@ -13,7 +16,7 @@ import zlib
 import numpy as np
 from PIL import Image
 
-from repetitiveink import _row_scores, embed, extract
+from repetitiveink import _row_scores, _vote, embed, extract
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXT = "Watermark and Copyright by Euisuh John Jeong"
@@ -145,9 +148,87 @@ class InteroperabilityTests(unittest.TestCase):
         result = subprocess.run([sys.executable, ROOT / "tools/benchmark.py"],
                                 check=True, capture_output=True, text=True)
         cases = {row["fixture"]: row for row in csv.DictReader(result.stdout.splitlines())}
-        for name in ("full.png", "narrow.png", "nested.png"):
+        for name in ("full.png", "narrow.png", "nested.png", "python-rgb.png", "noise-10.png"):
             self.assertEqual(cases[name]["python"], "exact")
         self.assertEqual(cases["bad-crc.png"]["python"], "no_watermark")
+        self.assertEqual(cases["resize.png"]["expected"], "informational")
+
+    def test_unmarked_search_finishes_under_one_second(self):
+        rng = np.random.default_rng(2026)
+        for shape in ((256, 16), (1, 4096), (256, 16, 3)):
+            with self.subTest(shape=shape):
+                pixels = rng.integers(0, 2, shape, dtype=np.uint8)
+                if len(shape) == 3:
+                    pixels.fill(0)
+                Image.fromarray(pixels).save(self.input)
+                started = perf_counter()
+                with self.assertRaisesRegex(ValueError, "No complete watermark"):
+                    extract(self.input)
+                self.assertLess(perf_counter() - started, 1)
+
+    def test_rejects_sparse_marked_rows(self):
+        Image.new("L", (47, 2)).save(self.input)
+        embed(self.input, "U", self.output)
+        pixels = np.zeros((1000, 47), dtype=np.uint8)
+        with Image.open(self.output) as image:
+            pixels[499:501] = np.asarray(image)
+        Image.fromarray(pixels).save(self.input)
+        with self.assertRaisesRegex(ValueError, "No complete watermark"):
+            extract(self.input)
+
+    def test_wide_votes_are_batched(self):
+        marker = b"11110001101011100110100100000001"
+        frame = (ROOT / "tests/frame-v1.txt").read_bytes().splitlines()[0]
+        rows = np.resize(np.frombuffer(frame, dtype=np.uint8) - 48, (2, 47 * 3000))
+        with patch("repetitiveink.np.bincount", wraps=np.bincount) as bincount:
+            self.assertEqual(_vote(rows, len(frame), marker), (frame, 1))
+        self.assertGreater(bincount.call_count, 2)
+        self.assertLessEqual(max(call.args[0].size for call in bincount.call_args_list), 65536)
+
+    def test_cli_embed_and_custom_legacy_marker(self):
+        Image.new("L", (64, 16)).save(self.input)
+        command = [sys.executable, "-m", "repetitiveink"]
+        subprocess.run([*command, "embed", self.input, " U ", self.output], check=True)
+        decoded = subprocess.check_output([*command, "extract", self.output], text=True)
+        self.assertEqual(decoded, " U \n")
+        marker = "1110001"
+        frame = marker + f"{ord('B'):07b}"
+        pixels = np.tile([int(bit) for bit in frame], (8, 4)).astype(np.uint8)
+        Image.fromarray(pixels).save(self.input)
+        decoded = subprocess.check_output(
+            [*command, "extract", self.input, "--legacy-length", "7", "--marker", marker],
+            text=True,
+        )
+        self.assertEqual(decoded, "B\n")
+
+    def test_benchmark_fails_lossless_mismatches_and_matlab_disagreement(self):
+        benchmark = runpy.run_path(str(ROOT / "tools/benchmark.py"))
+        main = benchmark["main"]
+        cases = [("full.png", "U"), ("resize.png", "U")]
+        for arguments, decoded, matlab, expected in (
+            ([], "wrong", [], 1),
+            (["--matlab"], "U", ["wrong", "exact"], 1),
+            (["--matlab"], "U", ["exact", "no_watermark"], 0),
+        ):
+            with (self.subTest(arguments=arguments, matlab=matlab),
+                  patch.dict(main.__globals__, {
+                      "fixtures": lambda _: cases,
+                      "extract": lambda _: decoded,
+                      "matlab_results": lambda *_: matlab,
+                  }),
+                  patch.object(sys, "argv", ["benchmark.py", *arguments]),
+                  patch.object(sys, "stdout", io.StringIO())):
+                self.assertEqual(main(), expected)
+
+    def test_rejects_oversized_dimensions_before_loading(self):
+        with (patch.object(Image, "open") as opened,
+              patch("repetitiveink.np.array") as array,
+              self.assertRaisesRegex(ValueError, "supported dimensions")):
+            image = opened.return_value.__enter__.return_value
+            image.size = (1_000_001, 1)
+            image.width, image.height = image.size
+            extract(self.input)
+        array.assert_not_called()
 
     def test_rejects_indexed_input(self):
         indexed = Image.new("P", (16, 16))

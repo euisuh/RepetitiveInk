@@ -215,3 +215,22 @@ function frames = referenceFrames()
     frames = readlines(fullfile(fileparts(mfilename('fullpath')), 'frame-v1.txt'), ...
         'EmptyLineRule', 'skip');
 end
+
+function testSparseMarkedRowsAndUniformImage(testCase)
+    output = testCase.TestData.output;
+    imwrite(zeros(256, 16, 'uint8'), output);
+    verifyError(testCase, @() extractText(output), 'RepetitiveInk:NoWatermark');
+
+    imwrite(zeros(2, 47, 'uint8'), output);
+    processor = embedText(output, 'U', output);
+    pixels = zeros(1000, 47, 'uint8');
+    pixels(500:501, :) = processor.image;
+    imwrite(pixels, output);
+    verifyError(testCase, @() extractText(output), 'RepetitiveInk:NoWatermark');
+end
+
+function testRejectsUint16Tiff(testCase)
+    output = testCase.TestData.output;
+    imwrite(zeros(16, 47, 'uint16'), output);
+    verifyError(testCase, @() extractText(output), 'RepetitiveInk:UnsupportedImage');
+end

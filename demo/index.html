@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RepetitiveInk · Watermark Lab</title>
+<style>
+  :root { font: 16px/1.5 system-ui, sans-serif; color: #e9f1fb; background: #101823; color-scheme: dark; }
+  body { margin: auto; max-width: 74rem; padding: clamp(1rem, 3vw, 3rem); }
+  h1 { font-size: clamp(2.5rem, 6vw, 4.5rem); line-height: 1; margin: .5em 0 .25em; letter-spacing: -.055em; }
+  p { color: #b6c9db; max-width: 65ch; }
+  button, input { font: inherit; padding: .55rem; border: 1px solid #648099; border-radius: 4px; }
+  button { background: #b9eeff; color: #122132; cursor: pointer; font-weight: 650; }
+  button:disabled { opacity: .55; cursor: default; }
+  input { background: #172737; color: inherit; max-width: 100%; box-sizing: border-box; }
+  label { display: grid; gap: .25rem; }
+  form { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; margin: 2rem 0 1rem; }
+  main { display: grid; gap: 1rem; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  section { padding: 1rem; background: #172433; border: 1px solid #32475a; border-radius: 6px; }
+  h2 { margin: 0 0 .75rem; font-size: 1.15rem; }
+  #preview { position: relative; background: #0b111b; touch-action: none; cursor: crosshair; }
+  canvas { display: block; width: 100%; height: auto; }
+  #selection { position: absolute; outline: 2px solid #b9eeff; background: #b9eeff22; pointer-events: none; }
+  fieldset { border: 0; padding: 0; margin: 0 0 1rem; display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+  output { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #positions { display: flex; flex-wrap: wrap; gap: 2px; margin: .75rem 0; }
+  #positions span { width: 8px; height: 12px; background: #526477; }
+  #positions .seen { background: #83bddd; }
+  #positions .repeated { background: #b9eeff; }
+  @media (max-width: 45rem) { main { grid-template-columns: minmax(0, 1fr); } }
+</style>
+<h1>RepetitiveInk</h1>
+<p>Embed a text watermark, then drag across the image to see what survives a lossless crop. Your image stays in this browser.</p>
+<form id="embed">
+  <label>Image <input id="file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+  <label>Watermark text <input id="message" value="Hello world" required maxlength="255"></label>
+  <button id="mark" disabled>Embed text</button>
+  <button id="download" type="button" disabled>Download marked PNG</button>
+</form>
+<p id="status" role="status">Loading sample image…</p>
+<main>
+  <section>
+    <h2>Image and crop</h2>
+    <div id="preview"><canvas id="image" aria-label="Watermark image preview"></canvas><div id="selection" hidden></div></div>
+  </section>
+  <section>
+    <h2>Crop recovery</h2>
+    <fieldset id="crop" disabled>
+      <legend>Crop in pixels</legend>
+      <label>Left <input id="x" type="number" value="0" min="0" required></label>
+      <label>Top <input id="y" type="number" value="0" min="0" required></label>
+      <label>Width <input id="width" type="number" min="1" required></label>
+      <label>Height <input id="height" type="number" min="1" required></label>
+    </fieldset>
+    <output id="result" aria-live="polite">Embed text or open a marked RGB image.</output>
+    <p id="summary"></p>
+    <div id="positions" aria-hidden="true"></div>
+  </section>
+</main>
+<p><a href="https://github.com/euisuh/RepetitiveInk">Source and frame format on GitHub</a></p>
+<script type="module" src="./app.js"></script>
+</html>

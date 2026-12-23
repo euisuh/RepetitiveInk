@@ -12,6 +12,8 @@ OVERHEAD = 40
 MAX_PERIOD = OVERHEAD + 7 * 255
 LOSSLESS = {".tif", ".tiff", ".png"}
 BLIND_SEARCH_BITS = 4096
+VOTE_BATCH = 65536
+MIN_AGREEMENT = .85
 
 
 def _frame(text):
@@ -27,6 +29,8 @@ def _frame(text):
 
 def _pixels(path):
     with Image.open(path) as image:
+        if max(image.size) > 1_000_000 or image.width * image.height > 32_000_000:
+            raise ValueError("Image exceeds the supported dimensions")
         if image.mode not in {"L", "RGB"} or "transparency" in image.info:
             raise ValueError("Use an opaque 8-bit grayscale or RGB image")
         if image.format == "PNG":
@@ -102,9 +106,8 @@ def _row_scores(rows, max_period):
     return offsets, np.array(scores)
 
 
-def _vote(rows, period, marker, correlations=None):
+def _vote(rows, period, marker, correlations=None, budget=None):
     _, width = rows.shape
-    columns = np.arange(width)
     exhaustive = correlations is not None
     offsets, scores = correlations if exhaustive else _row_scores(rows, period)
     eligible = np.abs(offsets) < period
@@ -118,48 +121,81 @@ def _vote(rows, period, marker, correlations=None):
         frame[enough & (ones > zeros)] = ord("1")
         return frame.tobytes(), np.maximum(zeros, ones).sum() / max(1, total)
 
+    def accumulate(votes, sample, shift, origin=0):
+        for left in range(0, width, VOTE_BATCH):
+            right = min(left + VOTE_BATCH, width)
+            columns = np.arange(left, right) + origin
+            batch_size = VOTE_BATCH // len(columns)
+            for first in range(0, len(sample), batch_size):
+                batch = sample[first:first + batch_size, left:right]
+                phase = (columns + np.arange(first, first + len(batch))[:, None] * shift) % period
+                votes += np.bincount((phase * 2 + batch).ravel(), minlength=2 * period)
+
     def shifted(sample, shift):
         votes = np.zeros(2 * period, dtype=np.int64)
-        batch_size = max(1, 65536 // width)
-        for first in range(0, len(sample), batch_size):
-            batch = sample[first:first + batch_size]
-            phase = (columns + np.arange(first, first + len(batch))[:, None] * shift) % period
-            votes += np.bincount((phase * 2 + batch).ravel(), minlength=2 * period)
+        if budget is not None:
+            if budget[0] < sample.size:
+                return b"?" * period, 0
+            budget[0] -= sample.size
+        accumulate(votes, sample, shift)
         frame, agreement = read_votes(votes, sample.size)
+        if exhaustive and agreement < MIN_AGREEMENT:
+            return frame, 0
         markers = list(_starts(frame + frame[:len(marker) - 1], marker))
         if len(markers) == 1:
             start = markers[0]
             return frame[start:] + frame[:start], agreement
         return frame, 0
 
-    if scores.size and scores.max() >= .85:
+    shifts = []
+    if scores.size and scores.max() >= MIN_AGREEMENT:
         phases = set(offsets[scores >= scores.max() - .01] % period)
         if len(phases) == 1:
-            frame, agreement = shifted(rows, phases.pop())
-            if agreement and (not exhaustive or b"?" not in frame):
+            shifts.append(phases.pop())
+    if exhaustive and width >= period and width % period not in shifts:
+        shifts.append(width % period)
+    best_frame, best_score = b"?" * period, 0
+    for shift in shifts:
+        frame, agreement = shifted(rows, shift)
+        if not exhaustive and agreement:
+            return frame, agreement
+        if agreement > best_score and _decode(frame) is not None:
+            best_frame, best_score = frame, agreement
+            if agreement == 1:
                 return frame, agreement
 
     if exhaustive and width < period + 15:
         sample = rows[:max(32, (4 * period + width - 1) // width)]
-        best_score, best_shift = 0, None
+        sample_score, best_shift = 0, None
         for shift in range(period):
+            if budget[0] < sample.size:
+                break
             frame, score = shifted(sample, shift)
-            if score > best_score and b"?" not in frame:
-                best_score, best_shift = score, shift
+            if score > sample_score and _decode(frame) is not None:
+                sample_score, best_shift = score, shift
                 if score == 1:
                     break
         if best_shift is not None:
             frame, agreement = shifted(rows, best_shift)
-            if agreement and b"?" not in frame:
-                return frame, agreement
+            if agreement > best_score and _decode(frame) is not None:
+                best_frame, best_score = frame, agreement
+                if agreement == 1:
+                    return frame, agreement
 
+    if exhaustive:
+        if budget[0] < rows.size:
+            return best_frame, best_score
+        budget[0] -= rows.size
     votes = np.zeros(2 * period, dtype=np.int64)
     for row in rows:
         phases = {start % period for start in _starts((row + ord("0")).tobytes(), marker)}
         if len(phases) == 1:
-            phase = (columns - phases.pop()) % period
-            votes += np.bincount(phase * 2 + row, minlength=2 * period)
-    return read_votes(votes, rows.size if exhaustive else votes.sum())
+            accumulate(votes, row[None, :], 0, -phases.pop())
+    frame, agreement = read_votes(votes, rows.size if exhaustive else votes.sum())
+    if exhaustive and (agreement < MIN_AGREEMENT or agreement <= best_score
+                       or _decode(frame) is None):
+        return best_frame, best_score
+    return frame, agreement
 
 
 def extract(input_path, legacy_length=None, marker="1010101"):
@@ -179,6 +215,8 @@ def extract(input_path, legacy_length=None, marker="1010101"):
                 return "".join("?" if b"?" in bits else chr(int(bits, 2))
                                for bits in (payload[i:i + 7] for i in range(0, len(payload), 7)))
     else:
+        if rows.min() == rows.max():
+            raise ValueError("No complete watermark passed validation")
         bits = rows + ord("0")
         text = _exact_text(bits.tobytes())
         if text is not None:
@@ -194,11 +232,15 @@ def extract(input_path, legacy_length=None, marker="1010101"):
         blind = not lengths and rows.shape[1] < 32 and rows.size <= BLIND_SEARCH_BITS
         if blind:
             lengths = range(1, max_count + 1)
-        best_text, best_agreement = None, .85 if blind else 0
-        correlations = _row_scores(rows, OVERHEAD + 7 * max(lengths, default=0))
+        best_text, best_agreement = None, 0
+        # shortcut: finite search can miss a late candidate, raise the budget if recovery requires it.
+        budget = [2_000_000 + 8 * rows.size]
+        correlations = _row_scores(rows, OVERHEAD + 7 * max(lengths)) if lengths else None
         for count in lengths:
+            if budget[0] < rows.size:
+                break
             period = OVERHEAD + 7 * count
-            frame, agreement = _vote(rows, period, SYNC + f"{count:08b}".encode(), correlations)
+            frame, agreement = _vote(rows, period, SYNC + f"{count:08b}".encode(), correlations, budget)
             if agreement > best_agreement:
                 text = _decode(frame)
                 if text is not None:

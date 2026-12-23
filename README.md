@@ -18,7 +18,8 @@ processor.saveCrop('cropped.png', 0.25);
 text = extractText('cropped.png');
 ```
 
-Use opaque 8-bit RGB or grayscale inputs. Indexed images are rejected. Text can contain 1–255 ASCII
+Use opaque 8-bit RGB or grayscale inputs. Indexed images are rejected. Images are limited to 32 megapixels and
+1,000,000 pixels per side. Text can contain 1–255 ASCII
 characters, including leading and trailing spaces. Save marked images as TIFF
 or PNG. The image must fit at least one frame.
 
@@ -45,10 +46,13 @@ For crops, it looks for sync and length, estimates the shift between rows,
 then votes at each frame position. Row-shift scores are shared across length
 candidates. Narrow crops can require testing every shift on a bounded row
 sample. If the row is narrower than the 32-bit header, images with at most
-4096 channel samples can also be searched for missing lengths. When row
+4096 channel samples can also be searched for missing lengths. Crop voting has a shared search
+budget, so hard cases may exhaust the search before a valid frame is found.
+Uniform LSB streams are rejected early. When row
 shifts do not resolve the frame, extraction votes using rows whose headers
 identify their phase. It checks each proposed length and checksum, then
-favors the valid frame that explains the most observed bits. Embedding
+requires a crop candidate to explain at least 85% of all observed bits,
+including rows without usable headers. Embedding
 rejects a frame if its sync and length repeat
 elsewhere in the frame, including across its end. A missing or invalid frame raises
 `RepetitiveInk:NoWatermark`.
@@ -66,7 +70,7 @@ containing an unknown bit becomes `?`. Use the framed API for new text.
 
 ## Python CLI
 
-Install from this checkout with Python 3.10 or later.
+Install from this checkout with Python 3.11 or later. The package requires Pillow 13 or later to include the [TIFF decoding fix](https://github.com/advisories/GHSA-c6hw-5grf-ff96).
 
 ```sh
 python -m pip install .
@@ -79,6 +83,8 @@ The Python CLI reads and writes the same framed format as MATLAB. Both test
 suites use [frame v1 vectors](tests/frame-v1.txt), one binary frame per line
 for `U` and ` U ` respectively, and decode the committed legacy TIFFs.
 Use `--marker` when a legacy image uses a marker other than `1010101`.
+Python returns ASCII text, so `--legacy-length` requires a multiple of seven.
+MATLAB’s `extractWatermark` returns bits and accepts any positive bit count.
 Use `python -m repetitiveink` as an alternative to `rink`. Extraction prints
 ASCII control characters as hex escapes by default. Use `--raw` for verbatim
 text.
@@ -113,11 +119,32 @@ python tools/benchmark.py --matlab > benchmark.csv
 ```
 
 The benchmark feeds both extractors the same generated fixtures and reports
-exact recovery, wrong text, or no watermark. It covers full and narrow
-lossless images, a nested valid frame, a corrupted checksum, resizing, and
-JPEG re-encoding at qualities 95, 75 and 50. The expected column records the
-original text's recovery target. For the checksum fixture it expects rejection.
-The second command requires MATLAB on `PATH`.
+exact recovery, wrong text, or no watermark. It checks Python-embedded grayscale and RGB images, narrow and nested crops,
+an RGB image with 10% seeded LSB flips, and a corrupted checksum. Any mismatch
+on these fixtures exits nonzero. JPEG re-encoding and resizing are informational.
+The second command requires MATLAB on `PATH` and runs in MATLAB CI.
+
+## Browser demo
+
+The GitHub Pages workflow builds a local-only demo for opaque RGB images.
+Embed text, drag a crop or enter its coordinates, then inspect how many frame
+positions are covered or repeated. Download the marked image as PNG for use
+with Python or MATLAB. Crop recovery in the demo uses the original row width,
+which is available when you crop inside the page. Use the Python or MATLAB
+decoder for externally cropped files with an unknown original width.
+
+To try locally with Node.js and Python:
+
+```sh
+npx --yes --package=typescript@5.9.3 tsc --strict --target ES2022 --module ES2022 --outDir dist/demo demo/frame.ts
+node --test demo/frame.test.mjs
+cp demo/index.html demo/app.js dist/demo/
+cp assets/input_image.jpg dist/demo/sample.jpg
+python -m http.server 8000 --directory dist/demo
+```
+
+Open `http://localhost:8000`. To publish from a fork, select **GitHub Actions**
+as the Pages source and run the Browser demo workflow on `main`.
 
 ## Limitations
 
@@ -137,7 +164,7 @@ python -m pip install .
 python -m unittest discover -s tests -p test_python.py
 ```
 
-GitHub Actions runs MATLAB and Python 3.10/3.13 tests on pushes and pull requests.
+GitHub Actions runs MATLAB and Python 3.11/3.13 tests on pushes and pull requests.
 
 ## Sample images
 

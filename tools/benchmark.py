@@ -13,6 +13,7 @@ from PIL import Image
 from repetitiveink import embed, extract
 
 ROOT = Path(__file__).resolve().parents[1]
+INFORMATIONAL = {"jpeg-95.jpg", "jpeg-75.jpg", "jpeg-50.jpg", "resize.png"}
 
 
 def fixtures(folder):
@@ -29,6 +30,17 @@ def fixtures(folder):
         image.resize((480, 300), Image.Resampling.BICUBIC).save(folder / "resize.png")
     cases = [(name, message) for name in
              ("full.png", "narrow.png", "jpeg-95.jpg", "jpeg-75.jpg", "jpeg-50.jpg", "resize.png")]
+
+    rgb = folder / "python-rgb.png"
+    Image.new("RGB", (300, 200)).save(source)
+    embed(source, " U ", rgb)
+    cases.append((rgb.name, " U "))
+    with Image.open(rgb) as image:
+        pixels = np.array(image)
+    flips = np.random.default_rng(314).choice(pixels.size, pixels.size // 10, replace=False)
+    pixels.flat[flips] ^= 1
+    Image.fromarray(pixels).save(folder / "noise-10.png")
+    cases.append(("noise-10.png", " U "))
 
     vector = (ROOT / "tests/frame-v1.txt").read_text().splitlines()[0] * 7
     nested = "".join(chr(int(vector[i:i + 7], 2)) for i in range(0, len(vector), 7)) + "A"
@@ -88,6 +100,7 @@ def main():
     args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["fixture", "expected", "python"] + (["matlab"] if args.matlab else []))
+    failed = False
     with TemporaryDirectory() as directory:
         folder = Path(directory)
         cases = fixtures(folder)
@@ -100,8 +113,14 @@ def main():
                     raise
                 actual = "no_watermark"
             target = "exact" if expected is not None else "no_watermark"
+            if name in INFORMATIONAL:
+                target = "informational"
+            elif actual != target or (args.matlab and matlab_status != target):
+                failed = True
             writer.writerow([name, target, actual] + ([matlab_status] if args.matlab else []))
+
+    return int(failed)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

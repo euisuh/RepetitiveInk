@@ -1,5 +1,8 @@
 function text = extractText(inputPath)
     rows = readLsbRows(inputPath);
+    if all(rows(:) == rows(1))
+        error('RepetitiveInk:NoWatermark', 'No complete text frame passed validation.');
+    end
     [emptyFrame, marker] = textFrame('');
     overhead = numel(emptyFrame);
     syncLength = numel(marker);
@@ -26,17 +29,23 @@ function text = extractText(inputPath)
     counts = find(lengths);
     counts = counts(counts <= maxCount);
     blind = isempty(counts) && size(rows, 2) < 32 && numel(rows) <= 4096;
-    bestAgreement = 0;
     if blind
         counts = 1:maxCount;
-        bestAgreement = 0.85;
     end
-    [offsets, scores] = rowScores(rows, overhead+7*max([0 counts]));
+    bestAgreement = 0;
+    % shortcut: finite search can miss a late candidate, raise the budget if recovery requires it.
+    budget = 2000000 + 8*numel(rows);
+    if ~isempty(counts)
+        [offsets, scores] = rowScores(rows, overhead+7*max(counts));
+    end
     bestText = '';
     for count = counts
+        if budget < numel(rows)
+            break
+        end
         period = overhead+7*count;
-        [frame, agreement] = voteFrame(rows, period, [marker dec2bin(count, 8)], ...
-            offsets, scores);
+        [frame, agreement, budget] = voteFrame(rows, period, [marker dec2bin(count, 8)], ...
+            offsets, scores, budget, @(candidate) validFrame(candidate, syncLength));
         if agreement > bestAgreement
             [text, valid] = decode(frame, syncLength);
             if valid
@@ -92,4 +101,8 @@ function [text, valid] = decode(frame, syncLength)
         text = wm2Char(frame(syncLength+9:end-8));
         valid = strcmp(frame, textFrame(text));
     end
+end
+
+function valid = validFrame(frame, syncLength)
+    [~, valid] = decode(frame, syncLength);
 end
