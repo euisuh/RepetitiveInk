@@ -20,7 +20,7 @@ jobs:
       - run: python -m pip install .
       - run: python tools/benchmark.py --prepare-matlab "$RUNNER_TEMP/rink-benchmark"
       - name: Run MATLAB benchmark with automatic licensing
-        uses: matlab-actions/run-command@v2
+        uses: matlab-actions/run-command@37b454c384483087929a3d652be474ba585a9659 # v2
         with:
           command: >-
             folder = fullfile(getenv('RUNNER_TEMP'), 'rink-benchmark');
