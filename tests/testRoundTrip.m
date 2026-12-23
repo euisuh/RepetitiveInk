@@ -113,6 +113,16 @@ function testExactFrameBeatsChecksumCollision(testCase)
     verifyEqual(testCase, extractText(output), expected);
 end
 
+function testAmbiguousCropIsRejected(testCase)
+    output = testCase.TestData.output;
+    blank = zeros(1, 54, 'uint8');
+    imwrite(blank, output);
+    first = embedText(output, 'U', output);
+    second = embedText(output, 'AB', output);
+    imwrite([blank; repmat(first.image, 2, 1); repmat(second.image, 2, 1)], output);
+    verifyError(testCase, @() extractText(output), 'RepetitiveInk:NoWatermark');
+end
+
 function testRotatedFrameAndEndpointPeriod(testCase)
     output = testCase.TestData.output;
     imwrite(zeros(16, 94, 'uint8'), output);

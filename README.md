@@ -96,7 +96,8 @@ rows and columns randomly deleted. The exact recovery plot is saved as
 `results/robustness.png`. The per-trial data in
 `results/robustness_results.csv` includes exact recovery and character accuracy
 (one minus normalized edit distance, clipped at zero). CI uploads both
-plots and the CSV in the `watermark-plots` artifact.
+plots and the CSV in the `watermark-plots` artifact for each successful
+[MATLAB CI run](https://github.com/euisuh/RepetitiveInk/actions/workflows/matlab.yml).
 
 ## Limitations
 
@@ -113,7 +114,7 @@ the image can remove or replace the watermark.
 matlab -batch "assertSuccess(runtests('tests'))"
 ```
 
-GitHub Actions runs the same test suite on pushes and pull requests.
+GitHub Actions runs the same test suite on pushes to `main` and on pull requests.
 
 ## Sample images
 
