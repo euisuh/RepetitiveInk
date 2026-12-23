@@ -3,7 +3,7 @@ function text = extractText(inputPath)
     [emptyFrame, marker] = textFrame('');
     overhead = numel(emptyFrame);
     syncLength = numel(marker);
-    rowBits = char(double(rows)+'0');
+    rowBits = char(rows+uint8('0'));
     % Exact repetition takes precedence over valid frames embedded in a payload.
     [text, valid] = exactText(reshape(rowBits.', 1, []), marker, overhead);
     if valid
@@ -22,16 +22,35 @@ function text = extractText(inputPath)
         end
     end
 
-    for count = find(lengths)
+    maxCount = min(255, floor((floor(numel(rows)/2)-overhead)/7));
+    counts = find(lengths);
+    counts = counts(counts <= maxCount);
+    blind = isempty(counts) && size(rows, 2) < 32 && numel(rows) <= 4096;
+    bestAgreement = 0;
+    if blind
+        counts = 1:maxCount;
+        bestAgreement = 0.85;
+    end
+    [offsets, scores] = rowScores(rows, overhead+7*max([0 counts]));
+    bestText = '';
+    for count = counts
         period = overhead+7*count;
-        if period > numel(rows)
-            continue
+        [frame, agreement] = voteFrame(rows, period, [marker dec2bin(count, 8)], ...
+            offsets, scores);
+        if agreement > bestAgreement
+            [text, valid] = decode(frame, syncLength);
+            if valid
+                bestText = text;
+                bestAgreement = agreement;
+                if agreement == 1
+                    break
+                end
+            end
         end
-        frame = voteFrame(rows, period, [marker dec2bin(count, 8)], true);
-        [text, valid] = decode(frame, syncLength);
-        if valid
-            return
-        end
+    end
+    if ~isempty(bestText)
+        text = bestText;
+        return
     end
     error('RepetitiveInk:NoWatermark', 'No complete text frame passed validation.');
 end

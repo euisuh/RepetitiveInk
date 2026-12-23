@@ -11,6 +11,7 @@ SYNC = b"111100011010111001101001"
 OVERHEAD = 40
 MAX_PERIOD = OVERHEAD + 7 * 255
 LOSSLESS = {".tif", ".tiff", ".png"}
+BLIND_SEARCH_BITS = 4096
 
 
 def _frame(text):
@@ -27,6 +28,17 @@ def _frame(text):
 def _pixels(path):
     with Image.open(path) as image:
         if image.mode not in {"L", "RGB"} or "transparency" in image.info:
+            raise ValueError("Use an opaque 8-bit grayscale or RGB image")
+        if image.format == "PNG":
+            # Pillow can expose a 16-bit RGB PNG as RGB before decoding.
+            position = image.fp.tell()
+            image.fp.seek(24)  # IHDR bit depth
+            depth = image.fp.read(1)
+            image.fp.seek(position)
+            if depth != b"\x08":
+                raise ValueError("Use an opaque 8-bit grayscale or RGB image")
+        if image.format == "TIFF" and any(
+                depth != 8 for depth in image.tag_v2.get(258, (1,))):
             raise ValueError("Use an opaque 8-bit grayscale or RGB image")
         return np.array(image)
 
@@ -74,52 +86,68 @@ def _exact_text(stream):
     return None
 
 
-def _vote(rows, period, marker, search_all=False):
+def _row_scores(rows, max_period):
     height, width = rows.shape
-    columns = np.arange(width)
+    max_offset = min(max_period - 1, width - 16)
+    if height < 2 or max_offset < 0:
+        return np.array([], dtype=int), np.array([])
     pairs = np.unique(np.linspace(0, height - 2, min(16, height - 1)).round().astype(int))
-    max_offset = min(period - 1, width - 16)
-    offsets = range(-max_offset, max_offset + 1) if height >= 2 else ()
+    offsets = np.arange(-max_offset, max_offset + 1)
     scores = []
     for offset in offsets:
-        overlap = columns[max(0, -offset):min(width, width - offset)]
+        first, last = max(0, -offset), min(width, width - offset) - 1
+        overlap = np.linspace(first, last, min(256, last - first + 1), dtype=int)
         scores.append(np.mean(rows[np.ix_(pairs, overlap + offset)] ==
                               rows[np.ix_(pairs + 1, overlap)]))
+    return offsets, np.array(scores)
 
-    def read_votes(votes):
+
+def _vote(rows, period, marker, correlations=None):
+    _, width = rows.shape
+    columns = np.arange(width)
+    exhaustive = correlations is not None
+    offsets, scores = correlations if exhaustive else _row_scores(rows, period)
+    eligible = np.abs(offsets) < period
+    offsets, scores = offsets[eligible], scores[eligible]
+
+    def read_votes(votes, total):
         zeros, ones = votes.reshape(period, 2).T
         frame = np.full(period, ord("?"), dtype=np.uint8)
         enough = zeros + ones >= 2
         frame[enough & (zeros > ones)] = ord("0")
         frame[enough & (ones > zeros)] = ord("1")
-        return frame.tobytes(), np.maximum(zeros, ones).sum() / max(1, votes.sum())
+        return frame.tobytes(), np.maximum(zeros, ones).sum() / max(1, total)
 
     def shifted(sample, shift):
-        phase = (columns + np.arange(len(sample))[:, None] * shift) % period
-        votes = np.bincount((phase * 2 + sample).ravel(), minlength=2 * period)
-        frame, agreement = read_votes(votes)
+        votes = np.zeros(2 * period, dtype=np.int64)
+        batch_size = max(1, 65536 // width)
+        for first in range(0, len(sample), batch_size):
+            batch = sample[first:first + batch_size]
+            phase = (columns + np.arange(first, first + len(batch))[:, None] * shift) % period
+            votes += np.bincount((phase * 2 + batch).ravel(), minlength=2 * period)
+        frame, agreement = read_votes(votes, sample.size)
         markers = list(_starts(frame + frame[:len(marker) - 1], marker))
         if len(markers) == 1:
             start = markers[0]
             return frame[start:] + frame[:start], agreement
         return frame, 0
 
-    if scores and max(scores) >= .85:
-        best = max(scores)
-        phases = {offset % period for offset, score in zip(offsets, scores)
-                  if score >= best - .01}
+    if scores.size and scores.max() >= .85:
+        phases = set(offsets[scores >= scores.max() - .01] % period)
         if len(phases) == 1:
             frame, agreement = shifted(rows, phases.pop())
-            if agreement and (not search_all or b"?" not in frame):
+            if agreement and (not exhaustive or b"?" not in frame):
                 return frame, agreement
 
-    if search_all and width < period + 15:
+    if exhaustive and width < period + 15:
         sample = rows[:max(32, (4 * period + width - 1) // width)]
         best_score, best_shift = 0, None
         for shift in range(period):
             frame, score = shifted(sample, shift)
             if score > best_score and b"?" not in frame:
                 best_score, best_shift = score, shift
+                if score == 1:
+                    break
         if best_shift is not None:
             frame, agreement = shifted(rows, best_shift)
             if agreement and b"?" not in frame:
@@ -131,7 +159,7 @@ def _vote(rows, period, marker, search_all=False):
         if len(phases) == 1:
             phase = (columns - phases.pop()) % period
             votes += np.bincount(phase * 2 + row, minlength=2 * period)
-    return read_votes(votes)
+    return read_votes(votes, rows.size if exhaustive else votes.sum())
 
 
 def extract(input_path, legacy_length=None, marker="1010101"):
@@ -143,7 +171,7 @@ def extract(input_path, legacy_length=None, marker="1010101"):
             raise ValueError("Legacy text needs a positive multiple of seven bits and a binary marker")
         marker = marker.encode("ascii")
         period = legacy_length + len(marker)
-        if period <= rows.size:
+        if len(marker) < period <= rows.size:
             frame, agreement = _vote(rows, period, marker)
             payload = frame[len(marker):]
             markers = list(_starts(frame + frame[:len(marker) - 1], marker))
@@ -161,13 +189,24 @@ def extract(input_path, legacy_length=None, marker="1010101"):
             for start in _starts(row, SYNC):
                 if start + 32 <= len(row):
                     lengths.add(int(row[start + 24:start + 32], 2))
-        for count in sorted(lengths - {0}):
+        max_count = min(255, (rows.size // 2 - OVERHEAD) // 7)
+        lengths = sorted(count for count in lengths if 1 <= count <= max_count)
+        blind = not lengths and rows.shape[1] < 32 and rows.size <= BLIND_SEARCH_BITS
+        if blind:
+            lengths = range(1, max_count + 1)
+        best_text, best_agreement = None, .85 if blind else 0
+        correlations = _row_scores(rows, OVERHEAD + 7 * max(lengths, default=0))
+        for count in lengths:
             period = OVERHEAD + 7 * count
-            if period <= rows.size:
-                frame, _ = _vote(rows, period, SYNC + f"{count:08b}".encode(), True)
+            frame, agreement = _vote(rows, period, SYNC + f"{count:08b}".encode(), correlations)
+            if agreement > best_agreement:
                 text = _decode(frame)
                 if text is not None:
-                    return text
+                    best_text, best_agreement = text, agreement
+                    if agreement == 1:
+                        break
+        if best_text is not None:
+            return best_text
     raise ValueError("No complete watermark passed validation")
 
 
@@ -182,11 +221,14 @@ def main():
     reader.add_argument("input")
     reader.add_argument("--legacy-length", type=int, metavar="BITS")
     reader.add_argument("--marker", default="1010101")
+    reader.add_argument("--raw", action="store_true", help="Print ASCII control characters verbatim")
     args = parser.parse_args()
     try:
         if args.command == "embed":
             embed(args.input, args.text, args.output)
         else:
-            print(extract(args.input, args.legacy_length, args.marker))
-    except (OSError, ValueError) as error:
+            text = extract(args.input, args.legacy_length, args.marker)
+            print(text if args.raw else re.sub(r"[\x00-\x1f\x7f]",
+                                               lambda match: f"\\x{ord(match[0]):02x}", text))
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
         parser.exit(1, f"rink: {error}\n")

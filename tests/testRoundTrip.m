@@ -132,6 +132,30 @@ function testExactStreamBeatsNestedFrame(testCase)
     verifyEqual(testCase, extractText(output), text);
 end
 
+function testCropBeatsNestedFrame(testCase)
+    output = testCase.TestData.output;
+    frames = referenceFrames();
+    text = [wm2Char(repmat(char(frames(1)), 1, 7)) 'A'];
+    imwrite(zeros(8, 377, 'uint8'), output);
+    processor = embedText(output, text, output);
+    imwrite(processor.image(:, 1:376), output);
+    verifyEqual(testCase, extractText(output), text);
+end
+
+function testCropNarrowerThanHeader(testCase)
+    output = testCase.TestData.output;
+    for channels = [1 3]
+        imwrite(zeros(300, 401, channels, 'uint8'), output);
+        processor = embedText(output, 'Hello world', output);
+        width = 20;
+        if channels == 3
+            width = 10;
+        end
+        imwrite(processor.image(8:107, 4:3+width, :), output);
+        verifyEqual(testCase, extractText(output), 'Hello world');
+    end
+end
+
 function testInvalidEmbeddingInputs(testCase)
     output = testCase.TestData.output;
     input = fullfile(fileparts(output), 'synthetic.png');

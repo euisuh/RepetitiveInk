@@ -1,11 +1,15 @@
-function [frame, agreement] = voteFrame(rows, period, marker, searchAllShifts)
+function [frame, agreement] = voteFrame(rows, period, marker, offsets, scores)
     [height, width] = size(rows);
-    exhaustive = nargin == 4 && searchAllShifts;
+    exhaustive = nargin == 5;
     columns = 0:width-1;
     if period <= numel(marker) || period > numel(rows)
         error('RepetitiveInk:NoWatermark', 'Frame does not fit the available image data.');
     end
-    shift = rowShift(rows, period);
+    if ~exhaustive
+        [offsets, scores] = rowScores(rows, period);
+    end
+    eligible = abs(offsets) < period;
+    shift = rowShift(offsets(eligible), scores(eligible), period);
     if ~isempty(shift)
         [frame, agreement] = shiftedVotes(rows, period, marker, shift);
         if agreement > 0 && (~exhaustive || ~any(frame == '?'))
@@ -24,6 +28,9 @@ function [frame, agreement] = voteFrame(rows, period, marker, searchAllShifts)
             if score > bestAgreement && ~any(sampleFrame == '?')
                 bestAgreement = score;
                 bestShift = candidate;
+                if score == 1
+                    break
+                end
             end
         end
         if ~isempty(bestShift)
@@ -37,21 +44,31 @@ function [frame, agreement] = voteFrame(rows, period, marker, searchAllShifts)
     % Fall back to rows that identify their own phase unambiguously.
     votes = zeros(period, 2);
     for row = 1:height
-        markers = strfind(char(double(rows(row, :))+'0'), marker);
+        markers = strfind(char(rows(row, :)+uint8('0')), marker);
         phases = unique(mod(markers-1, period));
         if isscalar(phases)
             phase = mod(columns-phases, period) + 1;
             votes = votes + accumarray([phase.', double(rows(row, :)).'+1], 1, [period 2]);
         end
     end
-    [frame, agreement] = readVotes(votes);
+    total = sum(votes(:));
+    if exhaustive
+        total = numel(rows);
+    end
+    [frame, agreement] = readVotes(votes, total);
 end
 
 function [frame, agreement] = shiftedVotes(rows, period, marker, shift)
     [height, width] = size(rows);
-    phase = mod((0:width-1) + (0:height-1).' * shift, period) + 1;
-    votes = accumarray([phase(:), double(rows(:))+1], 1, [period 2]);
-    [frame, agreement] = readVotes(votes);
+    votes = zeros(period, 2);
+    batchSize = max(1, floor(65536/width));
+    for first = 1:batchSize:height
+        last = min(first+batchSize-1, height);
+        batch = rows(first:last, :);
+        phase = mod((0:width-1) + (first-1:last-1).' * shift, period) + 1;
+        votes = votes + accumarray([phase(:), double(batch(:))+1], 1, [period 2]);
+    end
+    [frame, agreement] = readVotes(votes, numel(rows));
     markers = strfind([frame frame(1:numel(marker)-1)], marker);
     if isscalar(markers)
         frame = circshift(frame, 1-markers, 2);
@@ -60,24 +77,8 @@ function [frame, agreement] = shiftedVotes(rows, period, marker, shift)
     end
 end
 
-function shift = rowShift(rows, period)
+function shift = rowShift(offsets, scores, period)
     shift = [];
-    [height, width] = size(rows);
-    if height < 2
-        return
-    end
-
-    % Sample adjacent rows and require enough overlap to distinguish phases.
-    pairs = unique(round(linspace(1, height-1, min(16, height-1))));
-    maxOffset = min(period-1, width-16);
-    offsets = -maxOffset:maxOffset;
-    scores = zeros(size(offsets));
-    for k = 1:numel(offsets)
-        offset = offsets(k);
-        columns = max(1, 1-offset):min(width, width-offset);
-        matches = rows(pairs, columns+offset) == rows(pairs+1, columns);
-        scores(k) = mean(matches(:));
-    end
     best = max(scores);
     if ~isempty(best) && best >= 0.85
         phases = unique(mod(offsets(scores >= best-0.01), period));
@@ -87,9 +88,9 @@ function shift = rowShift(rows, period)
     end
 end
 
-function [frame, agreement] = readVotes(votes)
+function [frame, agreement] = readVotes(votes, total)
     counts = sum(votes, 2);
-    agreement = sum(max(votes, [], 2)) / max(1, sum(counts));
+    agreement = sum(max(votes, [], 2)) / max(1, total);
     frame = repmat('?', 1, size(votes, 1));
     frame(counts >= 2 & votes(:, 1) > votes(:, 2)) = '0';
     frame(counts >= 2 & votes(:, 2) > votes(:, 1)) = '1';

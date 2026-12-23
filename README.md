@@ -42,10 +42,14 @@ the most significant bit first in each field.
 
 Extraction first checks for an exact repetition across the full image stream.
 For crops, it looks for sync and length, estimates the shift between rows,
-then votes at each frame position. Narrow crops can require testing every
-shift on a bounded row sample. If that fails, extraction votes using rows
-whose headers identify their phase. The decoded frame must agree with its
-length and checksum. Embedding rejects a frame if its sync and length repeat
+then votes at each frame position. Row-shift scores are shared across length
+candidates. Narrow crops can require testing every shift on a bounded row
+sample. If the row is narrower than the 32-bit header, images with at most
+4096 channel samples can also be searched for missing lengths. When row
+shifts do not resolve the frame, extraction votes using rows whose headers
+identify their phase. It checks each proposed length and checksum, then
+favors the valid frame that explains the most observed bits. Embedding
+rejects a frame if its sync and length repeat
 elsewhere in the frame, including across its end. A missing or invalid frame raises
 `RepetitiveInk:NoWatermark`.
 
@@ -75,6 +79,9 @@ The Python CLI reads and writes the same framed format as MATLAB. Both test
 suites use [frame v1 vectors](tests/frame-v1.txt), one binary frame per line
 for `U` and ` U ` respectively, and decode the committed legacy TIFFs.
 Use `--marker` when a legacy image uses a marker other than `1010101`.
+Use `python -m repetitiveink` as an alternative to `rink`. Extraction prints
+ASCII control characters as hex escapes by default. Use `--raw` for verbatim
+text.
 
 ## Crop results
 
@@ -96,6 +103,22 @@ Run `robustness` to generate a crop accuracy curve in MATLAB and write its data
 to `results/robustness_results.csv`. Accuracy is one minus character edit
 distance divided by the original text length, clipped at zero.
 
+## Interoperability benchmark
+
+After installing the Python package, run from the checkout:
+
+```sh
+python tools/benchmark.py
+python tools/benchmark.py --matlab > benchmark.csv
+```
+
+The benchmark feeds both extractors the same generated fixtures and reports
+exact recovery, wrong text, or no watermark. It covers full and narrow
+lossless images, a nested valid frame, a corrupted checksum, resizing, and
+JPEG re-encoding at qualities 95, 75 and 50. The expected column records the
+original text's recovery target. For the checksum fixture it expects rejection.
+The second command requires MATLAB on `PATH`.
+
 ## Limitations
 
 This is a steganography exercise. JPEG re-encoding, resizing, brightness
@@ -114,7 +137,7 @@ python -m pip install .
 python -m unittest discover -s tests -p test_python.py
 ```
 
-GitHub Actions runs both test suites on pushes and pull requests.
+GitHub Actions runs MATLAB and Python 3.10/3.13 tests on pushes and pull requests.
 
 ## Sample images
 
