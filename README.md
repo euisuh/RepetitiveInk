@@ -18,7 +18,7 @@ processor.saveCrop('cropped.png', 0.25);
 text = extractText('cropped.png');
 ```
 
-Inputs are 8-bit RGB or grayscale images. Text can contain 1–255 ASCII
+Use opaque 8-bit RGB or grayscale inputs. Indexed images are rejected. Text can contain 1–255 ASCII
 characters, including leading and trailing spaces. Save marked images as TIFF
 or PNG. The image must fit at least one frame.
 
@@ -30,7 +30,7 @@ The committed 50% legacy crop peaks at 315 bits.
 
 ## Frame and extraction
 
-The text API writes this bit sequence in row, column, channel order, with
+Frame v1 writes this bit sequence in row, column, channel order, with
 the most significant bit first in each field.
 
 | Field | Encoding |
@@ -40,11 +40,13 @@ the most significant bit first in each field.
 | Payload | 7 bits per ASCII character |
 | Checksum | CRC-8 over the length and payload bits, polynomial `0x07`, initial and final XOR values zero, no reflection |
 
-Extraction looks for sync and length, estimates how much the frame shifts
-between adjacent rows, then votes at each frame position. It can use rows
-whose sync is outside the crop. When the row shift is ambiguous, it votes
-using rows whose sync identifies their phase. The decoded frame must agree
-with its length and checksum. A missing or invalid frame raises
+Extraction first checks for an exact repetition across the full image stream.
+For crops, it looks for sync and length, estimates the shift between rows,
+then votes at each frame position. Narrow crops can require testing every
+shift on a bounded row sample. If that fails, extraction votes using rows
+whose headers identify their phase. The decoded frame must agree with its
+length and checksum. Embedding rejects a frame if its sync and length repeat
+elsewhere in the frame, including across its end. A missing or invalid frame raises
 `RepetitiveInk:NoWatermark`.
 
 The committed TIFFs use the original 7-bit marker and have no length or
@@ -58,11 +60,29 @@ The legacy decoder requires agreement between repeated observations. Bits with
 insufficient observations or tied votes become `?`, and any character
 containing an unknown bit becomes `?`. Use the framed API for new text.
 
+## Python CLI
+
+Install from this checkout with Python 3.10 or later.
+
+```sh
+python -m pip install .
+rink embed assets/input_image.tif "Your text, including U" marked.png
+rink extract marked.png
+rink extract assets/output5.tif --legacy-length 308
+```
+
+The Python CLI reads and writes the same framed format as MATLAB. Both test
+suites use [frame v1 vectors](tests/frame-v1.txt), one binary frame per line
+for `U` and ` U ` respectively, and decode the committed legacy TIFFs.
+Use `--marker` when a legacy image uses a marker other than `1010101`.
+
 ## Crop results
 
 The regression suite checks exact recovery of
 `Watermark and Copyright by Euisuh John Jeong` at these crop sizes, both from
-the committed legacy TIFFs and from freshly embedded text frames.
+the committed legacy TIFFs and from freshly embedded text frames. These
+results apply to this image and message. Recovery varies with image width,
+text length, crop offset and the frame fragments that remain.
 
 | Width and height kept | Crop size | Legacy TIFF | Text frame |
 | --- | --- | --- | --- |
@@ -89,9 +109,12 @@ the image can remove or replace the watermark.
 
 ```sh
 matlab -batch "assertSuccess(runtests('tests'))"
+python -m pip wheel --no-deps --wheel-dir dist .
+python -m pip install .
+python -m unittest discover -s tests -p test_python.py
 ```
 
-GitHub Actions runs the same test suite on pushes and pull requests.
+GitHub Actions runs both test suites on pushes and pull requests.
 
 ## Sample images
 

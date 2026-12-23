@@ -96,3 +96,98 @@ function testFrameSpanningRows(testCase)
     embedText(output, 'U', output);
     verifyEqual(testCase, extractText(output), 'U');
 end
+
+function testSmallCropsAcrossWidths(testCase)
+    output = testCase.TestData.output;
+    input = fullfile(fileparts(output), 'synthetic.png');
+    message = repmat(testCase.TestData.text, 1, 2);
+    for width = [960 953]
+        imwrite(zeros(600, width, 3, 'uint8'), input);
+        if width == 960
+            lengths = [43 44];
+        else
+            lengths = 1:60;
+        end
+        for count = lengths
+            text = message(1:count);
+            processor = embedText(input, text, output);
+            if width == 960
+                processor.saveCrop(output, 0.05);
+            else
+                imwrite(processor.image(284:313, 452:499, :), output);
+            end
+            verifyEqual(testCase, extractText(output), text, ...
+                sprintf('width %d, text length %d', width, count));
+        end
+    end
+end
+
+function testExactStreamBeatsNestedFrame(testCase)
+    output = testCase.TestData.output;
+    frames = referenceFrames();
+    payload = repmat(char(frames(1)), 1, 7);
+    text = [wm2Char(payload) 'A'];
+    imwrite(zeros(8, 376, 'uint8'), output);
+    embedText(output, text, output);
+    verifyEqual(testCase, extractText(output), text);
+end
+
+function testInvalidEmbeddingInputs(testCase)
+    output = testCase.TestData.output;
+    input = fullfile(fileparts(output), 'synthetic.png');
+    imwrite(zeros(8, 8, 'uint8'), input);
+    verifyError(testCase, @() embedText(input, repmat('A', 1, 256), output), ...
+        'RepetitiveInk:InvalidText');
+    verifyError(testCase, @() embedText(input, char(128), output), 'RepetitiveInk:InvalidText');
+    verifyError(testCase, @() embedText(input, 'long', output), 'RepetitiveInk:ImageTooSmall');
+    verifyError(testCase, @() embedText(input, 'U', [output '.jpg']), 'RepetitiveInk:LossyOutput');
+    processor = WatermarkProcessor(input);
+    verifyError(testCase, @() processor.saveCrop(output, 0.01), 'RepetitiveInk:EmptyCrop');
+
+    frames = referenceFrames();
+    header = char(frames(1));
+    collision = wm2Char([header(1:24) '00000101' '000']);
+    verifyError(testCase, @() embedText(input, collision, output), 'RepetitiveInk:MarkerCollision');
+end
+
+function testIndexedImages(testCase)
+    output = testCase.TestData.output;
+    input = fullfile(fileparts(output), 'indexed.png');
+    imwrite(repmat(uint8([0 1]), 8, 8), [1 0 0; 0 1 0], input);
+    verifyError(testCase, @() WatermarkProcessor(input), 'RepetitiveInk:IndexedImage');
+    verifyError(testCase, @() extractText(input), 'RepetitiveInk:IndexedImage');
+end
+
+function testLegacyPeriodBounds(testCase)
+    data = testCase.TestData;
+    path = fullfile(data.assets, 'output5.tif');
+    verifyEqual(testCase, wm2Char(extractWatermark(path, uint16(308), data.marker)), data.text);
+    verifyError(testCase, @() extractWatermark(path, intmax('uint64'), data.marker), ...
+        'RepetitiveInk:NoWatermark');
+end
+
+function testEndpointPeriod(testCase)
+    output = testCase.TestData.output;
+    imwrite(zeros(65, 94, 'uint8'), output);
+    embedText(output, 'U', output);
+    verifyEqual(testCase, detectPeriod(output), 47);
+end
+
+function testFrameVectors(testCase)
+    output = testCase.TestData.output;
+    frames = referenceFrames();
+    texts = {'U', ' U '};
+    for k = 1:numel(texts)
+        bits = char(frames(k)) == '1';
+        imwrite(uint8(bits), output);
+        verifyEqual(testCase, extractText(output), texts{k});
+        imwrite(zeros(size(bits), 'uint8'), output);
+        processor = embedText(output, texts{k}, output);
+        verifyEqual(testCase, logical(processor.image), bits);
+    end
+end
+
+function frames = referenceFrames()
+    frames = readlines(fullfile(fileparts(mfilename('fullpath')), 'frame-v1.txt'), ...
+        'EmptyLineRule', 'skip');
+end

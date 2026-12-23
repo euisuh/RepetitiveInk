@@ -5,8 +5,7 @@ classdef WatermarkProcessor < handle
 
     methods
         function obj = WatermarkProcessor(imagePath)
-            obj.image = imread(imagePath);
-            validateattributes(obj.image, {'uint8'}, {'nonempty'});
+            obj.image = readWatermarkImage(imagePath);
         end
 
         function inject(obj, watermark, marker)

@@ -8,6 +8,10 @@ function processor = embedText(inputPath, text, outputPath)
     end
 
     frame = textFrame(text);
+    header = frame(1:32);
+    if numel(strfind([frame frame(1:31)], header)) ~= 1
+        error('RepetitiveInk:MarkerCollision', 'Text frame header repeats within the frame.');
+    end
     processor = WatermarkProcessor(inputPath);
     processor.inject(frame, '');
     processor.saveImage(outputPath, 100);

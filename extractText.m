@@ -4,6 +4,12 @@ function text = extractText(inputPath)
     overhead = numel(emptyFrame);
     syncLength = numel(marker);
     rowBits = char(double(rows)+'0');
+    % Exact repetition takes precedence over valid frames embedded in a payload.
+    [text, valid] = exactText(reshape(rowBits.', 1, []), marker, overhead);
+    if valid
+        return
+    end
+
     lengths = false(1, 255);
 
     for row = 1:size(rows, 1)
@@ -17,31 +23,47 @@ function text = extractText(inputPath)
     end
 
     for count = find(lengths)
-        frame = voteFrame(rows, overhead+7*count, [marker dec2bin(count, 8)]);
+        period = overhead+7*count;
+        if period > numel(rows)
+            continue
+        end
+        frame = voteFrame(rows, period, [marker dec2bin(count, 8)], true);
         [text, valid] = decode(frame, syncLength);
         if valid
             return
         end
     end
-    % A frame can cross row boundaries in an uncropped image. Require the
-    % entire stream to agree with its phase before accepting that layout.
-    stream = reshape(rowBits.', 1, []);
-    for start = strfind(stream, marker)
-        if start+syncLength+7 <= numel(stream)
-            count = bin2dec(stream(start+syncLength:start+syncLength+7));
-            last = start+overhead+7*count-1;
-            if count > 0 && last <= numel(stream)
-                frame = stream(start:last);
-                [text, valid] = decode(frame, syncLength);
-                phase = mod((1:numel(stream))-start, numel(frame)) + 1;
-                if valid && all(stream == frame(phase))
-                    return
-                end
-            end
-        end
-    end
-
     error('RepetitiveInk:NoWatermark', 'No complete text frame passed validation.');
+end
+
+function [text, valid] = exactText(stream, marker, overhead)
+    text = '';
+    valid = false;
+    syncLength = numel(marker);
+    maxPeriod = overhead + 7*255;
+    prefix = stream(1:min(end, 2*maxPeriod));
+    starts = strfind(prefix(1:min(end, maxPeriod+syncLength-1)), marker);
+    for start = starts
+        if start+syncLength+7 > numel(prefix)
+            break
+        end
+        count = bin2dec(prefix(start+syncLength:start+syncLength+7));
+        period = overhead+7*count;
+        last = start+period-1;
+        if count == 0 || start > period || last > numel(prefix)
+            continue
+        end
+        frame = prefix(start:last);
+        [text, valid] = decode(frame, syncLength);
+        if ~valid || ~isequal(prefix(1:end-period), prefix(period+1:end))
+            valid = false;
+            continue
+        end
+        % Two periods at most maxPeriod that agree on this prefix generate
+        % the same infinite stream. Only one candidate needs a full check.
+        valid = isequal(stream(1:end-period), stream(period+1:end));
+        return
+    end
 end
 
 function [text, valid] = decode(frame, syncLength)
