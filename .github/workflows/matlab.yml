@@ -1,4 +1,4 @@
-name: MATLAB tests
+name: MATLAB and Python tests
 on: [push, pull_request]
 permissions:
   contents: read
@@ -6,9 +6,40 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: matlab-actions/setup-matlab@v2
-      - uses: matlab-actions/run-tests@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: matlab-actions/setup-matlab@aa8bbc7b76daa63c5d456d1430cbd6cb5b626ab4 # v2
+        with:
+          release: R2024b
+      - uses: matlab-actions/run-tests@4a3d2e8bdc811f72defb8122e46a009312acc198 # v2
         with:
           source-folder: .
           select-by-folder: tests
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install .
+      - run: python tools/benchmark.py --prepare-matlab "$RUNNER_TEMP/rink-benchmark"
+      - name: Run MATLAB benchmark with automatic licensing
+        uses: matlab-actions/run-command@37b454c384483087929a3d652be474ba585a9659 # v2
+        with:
+          command: >-
+            folder = fullfile(getenv('RUNNER_TEMP'), 'rink-benchmark');
+            output = evalc("run(fullfile(folder, 'compare_extractors.m'))");
+            writelines(splitlines(string(output)), fullfile(folder, 'matlab.txt'));
+      - run: python tools/benchmark.py --matlab-results "$RUNNER_TEMP/rink-benchmark"
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip wheel --no-deps --wheel-dir dist .
+          .venv/bin/python -m pip install dist/*.whl
+          .venv/bin/python -m unittest discover -s tests -p test_python.py
+          .venv/bin/python tools/benchmark.py

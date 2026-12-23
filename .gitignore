@@ -1,3 +1,9 @@
 .DS_Store
 /output*.tif
 /results/
+__pycache__/
+/.venv/
+/build/
+/dist/
+*.egg-info/
+/node_modules/

@@ -18,7 +18,9 @@ processor.saveCrop('cropped.png', 0.25);
 text = extractText('cropped.png');
 ```
 
-Inputs are 8-bit RGB or grayscale images. Text can contain 1–255 ASCII
+Use opaque 8-bit RGB or grayscale inputs. Fully opaque RGBA PNGs also work.
+Indexed images are rejected. Images are limited to 32 megapixels and
+1,000,000 pixels per side. Text can contain 1–255 ASCII
 characters, including leading and trailing spaces. Save marked images as TIFF
 or PNG. The image must fit at least one frame.
 
@@ -30,39 +32,54 @@ The committed 50% legacy crop peaks at 315 bits.
 
 ## Frame and extraction
 
-The text API writes this bit sequence in row, column, channel order, with
-the most significant bit first in each field.
-
-| Field | Encoding |
-| --- | --- |
-| Sync | `111100011010111001101001` |
-| Length | 8-bit ASCII character count |
-| Payload | 7 bits per ASCII character |
-| Checksum | CRC-8 over the length and payload bits, polynomial `0x07`, initial and final XOR values zero, no reflection |
-
-Extraction looks for sync and length, estimates how much the frame shifts
-between adjacent rows, then votes at each frame position. It can use rows
-whose sync is outside the crop. When the row shift is ambiguous, it votes
-using rows whose sync identifies their phase. The decoded frame must agree
-with its length and checksum. A missing or invalid frame raises
+[FORMAT.md](FORMAT.md) describes frame v1, channel order, CRC, and crop recovery.
+Python and MATLAB rank candidate lengths by header frequency, then validate the
+best votes against the CRC and the whole crop. For rows narrower than the
+header, they try lengths and shifts on a bounded sample and confirm recovered
+frames against all rows. Search work is bounded and recovery depends on the
+bits present in the crop. A missing or invalid frame raises
 `RepetitiveInk:NoWatermark`.
 
-The committed TIFFs use the original 7-bit marker and have no length or
-checksum. Decode them with the known payload length:
+The committed TIFFs use the original 7-bit marker. Decode them with the known
+payload length.
 
 ```matlab
 text = wm2Char(extractWatermark('assets/output5.tif', 308, '1010101'));
 ```
 
-The legacy decoder requires agreement between repeated observations. Bits with
+Legacy extraction measures agreement over the whole crop. Bits with
 insufficient observations or tied votes become `?`, and any character
 containing an unknown bit becomes `?`. Use the framed API for new text.
+
+## Python CLI
+
+Install from this checkout with Python 3.11 or later. The package requires Pillow 13 or later to include the [TIFF decoding fix](https://github.com/advisories/GHSA-c6hw-5grf-ff96).
+
+```sh
+python -m pip install .
+rink embed assets/input_image.tif "Your text, including U" marked.png
+rink extract marked.png
+rink extract assets/output5.tif --legacy-length 308
+```
+
+The Python CLI reads and writes the same framed format as MATLAB. Both test
+suites decode the committed legacy TIFFs. The browser, Python, and MATLAB
+also check the shared [frame vectors](tests/frame-v1.txt) and
+[crop fixtures](tests/fixtures/frames.json).
+Use `--marker` when a legacy image uses a marker other than `1010101`.
+Python returns ASCII text, so `--legacy-length` requires a multiple of seven.
+MATLAB’s `extractWatermark` returns bits and accepts any positive bit count.
+Use `python -m repetitiveink` as an alternative to `rink`. Extraction prints
+ASCII control characters as hex escapes by default. Use `--raw` for verbatim
+text.
 
 ## Crop results
 
 The regression suite checks exact recovery of
 `Watermark and Copyright by Euisuh John Jeong` at these crop sizes, both from
-the committed legacy TIFFs and from freshly embedded text frames.
+the committed legacy TIFFs and from freshly embedded text frames. These
+results apply to this image and message. Recovery varies with image width,
+text length, crop offset and the frame fragments that remain.
 
 | Width and height kept | Crop size | Legacy TIFF | Text frame |
 | --- | --- | --- | --- |
@@ -75,6 +92,47 @@ the committed legacy TIFFs and from freshly embedded text frames.
 Run `robustness` to generate a crop accuracy curve in MATLAB and write its data
 to `results/robustness_results.csv`. Accuracy is one minus character edit
 distance divided by the original text length, clipped at zero.
+
+## Interoperability benchmark
+
+After installing the Python package, run from the checkout:
+
+```sh
+python tools/benchmark.py
+python tools/benchmark.py --matlab > benchmark.csv
+```
+
+The benchmark feeds both extractors the same generated fixtures and reports
+exact recovery, wrong text, or no watermark. It checks Python-embedded
+grayscale and RGB images, narrow and nested crops, 1% and 5% LSB noise on RGB
+crops, 10% LSB noise on an RGB image, and a corrupted checksum. Any mismatch
+on these fixtures exits nonzero. JPEG re-encoding and resizing are informational.
+The second command requires licensed MATLAB on `PATH`. MATLAB CI runs the same
+benchmark through the MathWorks action, which provides the runner license.
+
+## Browser demo
+
+The GitHub Pages workflow builds a local-only demo for opaque RGB images.
+Embed text, drag a crop or enter its coordinates, then inspect how many frame
+positions are covered or repeated. Download the marked image as PNG for use
+with Python or MATLAB. Crop recovery in the demo uses the original row width,
+which is available when you crop inside the page. Use the Python or MATLAB
+decoder for externally cropped files with an unknown original width.
+
+To try locally with Node.js and Python:
+
+```sh
+npm ci
+npm run build
+npm run lint
+npm test
+cp demo/index.html demo/app.js dist/demo/
+cp assets/input_image.jpg dist/demo/sample.jpg
+python -m http.server 8000 --directory dist/demo
+```
+
+Open `http://localhost:8000`. To publish from a fork, select **GitHub Actions**
+as the Pages source and run the Browser demo workflow on `main`.
 
 ## Limitations
 
@@ -89,9 +147,12 @@ the image can remove or replace the watermark.
 
 ```sh
 matlab -batch "assertSuccess(runtests('tests'))"
+python -m pip wheel --no-deps --wheel-dir dist .
+python -m pip install .
+python -m unittest discover -s tests -p test_python.py
 ```
 
-GitHub Actions runs the same test suite on pushes and pull requests.
+GitHub Actions runs MATLAB and Python 3.11/3.13 tests on pushes and pull requests.
 
 ## Sample images
 
