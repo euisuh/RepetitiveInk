@@ -10,7 +10,7 @@ jobs:
       - uses: matlab-actions/setup-matlab@aa8bbc7b76daa63c5d456d1430cbd6cb5b626ab4 # v2
         with:
           release: R2024b
-      - uses: matlab-actions/run-tests@4a3d2e8bdc811f72defb8122e46a009312acc198 # v2
+      - uses: matlab-actions/run-tests@8ab5568e6cc4a7b38dfedb9b9cbbcbeeb75889d0 # v3.5.1
         with:
           source-folder: .
           select-by-folder: tests
