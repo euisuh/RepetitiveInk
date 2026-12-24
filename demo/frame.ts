@@ -121,21 +121,22 @@ export function extract(image: Pixels, sourceWidth = image.width, knownPeriod = 
     }
     const ranked = [...hits.entries()].sort((a, b) => b[1] - a[1]);
     lengths.push(...ranked.map(([count]) => count));
-    if (!lengths.length && stride !== width && width < 32) {
+    if (!lengths.length && width < 32) {
         for (let count = 1; count <= 255 && 40 + 7 * count <= size / 2; count++) lengths.push(count);
     }
     let best: string | null = null;
     let agreement = 0;
     for (const count of lengths) {
         if (budget < size) break;
-        budget -= size;
         const period = 40 + 7 * count;
         const marker = sync + binary(count, 8);
         const strides = [stride];
         // Unknown source width: estimate the per-row phase shift from adjacent rows.
         const shift = stride === width ? rowShift(period) : null;
+        if (stride === width) budget -= 2 * period * 4096; // rowShift comparisons
         if (shift !== null && shift !== stride % period) strides.push(shift);
         for (const rowStride of strides) {
+            budget -= size;
             const zeros = new Uint32Array(period);
             const ones = new Uint32Array(period);
             for (let row = 0; row < image.height; row++) {

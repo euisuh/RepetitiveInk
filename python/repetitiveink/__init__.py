@@ -16,7 +16,8 @@ BLIND_SEARCH_BITS = 4096
 VOTE_BATCH = 65536
 MIN_AGREEMENT = .85
 DETECT_SAMPLES = 100_000
-DETECT_THRESHOLD = .9
+DETECT_THRESHOLD = .3  # LSB noise p scores about (1-2p)^2; unmarked images score near 0
+PLANE_THRESHOLD = .9
 
 
 def _frame(text):
@@ -229,9 +230,13 @@ def detect(input_path):
     pairs-of-values test does not work here: the frame is not bit-balanced.
     Image content that repeats (gradients, identical rows) also repeats the
     LSBs, so a result needs a SYNC hit in the LSB stream and a second-lowest
-    bit plane that does not repeat at the same lag; otherwise (0, 0.0).
+    bit plane that does not repeat at the same lag; otherwise (0, 0.0). The SYNC
+    hit is skipped when a row holds fewer than 24 samples (it cannot fit).
+    The lag is the smallest one within 0.02 of the best score, not a multiple.
     """
-    samples = _pixels(input_path).ravel()[:DETECT_SAMPLES]
+    pixels = _pixels(input_path)
+    row_samples = pixels.size // pixels.shape[0]
+    samples = pixels.ravel()[:DETECT_SAMPLES]
     bits = (samples & 1).astype(np.float64)
     lags = range(OVERHEAD + 7, min(MAX_PERIOD, bits.size // 2) + 1)
     if not lags:
@@ -241,12 +246,13 @@ def detect(input_path):
     if np.dot(bits, bits) < 1e-9:
         return 0, 0.0
     scores = [_correlation(bits, lag) for lag in lags]
-    best = int(np.argmax(scores))
+    best = int(np.argmax(np.array(scores) >= max(scores) - .02))
     lag, score = lags[best], float(scores[best])
     if score >= DETECT_THRESHOLD:
         plane = ((samples >> 1) & 1).astype(np.float64)
         plane -= plane.mean()
-        if SYNC not in raw.tobytes() or _correlation(plane, lag) >= DETECT_THRESHOLD:
+        if ((row_samples >= 24 and SYNC not in raw.tobytes())
+                or _correlation(plane, lag) >= PLANE_THRESHOLD):
             return 0, 0.0
     return lag, score
 
@@ -326,8 +332,11 @@ def main():
             embed(args.input, args.text, args.output)
         elif args.command == "detect":
             lag, match = detect(args.input)
+            found = match >= DETECT_THRESHOLD
             print(f"lag={lag} score={match:.3f} "
-                  + ("repeating LSB stream" if match >= DETECT_THRESHOLD else "no repeating LSB stream"))
+                  + ("repeating LSB stream" if found else "no repeating LSB stream"))
+            if not found:
+                parser.exit(2)
         else:
             text = extract(args.input, args.legacy_length, args.marker or "1010101")
             print(text if args.raw else re.sub(r"[\x00-\x1f\x7f]",

@@ -66,9 +66,12 @@ language has a test that checks its source against this table.
 Only Python's `detect` is normative; MATLAB `detectPeriod` is a per-row
 heuristic and may disagree. `detect` takes the lowest bit of the first 100000
 raveled samples, tests lags from 47 to 1825, and picks the lag with the
-highest mean-centered correlation. A score of at least 0.9 counts as a stream
-only if the LSB stream contains a `SYNC` hit and the second-lowest bit plane
-does not correlate at 0.9 or more at that lag (otherwise image content such as
+highest mean-centered correlation (the smallest lag within 0.02 of the best,
+so a multiple of the period is not reported). A score of at least 0.3 counts as
+a stream (LSB noise rate p scores about (1-2p)^2, unmarked images near 0). It
+needs a `SYNC` hit in the LSB stream (skipped when a row holds fewer than 24
+samples) and the second-lowest bit plane must not correlate at 0.9 or more at
+that lag (otherwise image content such as
 a gradient or repeated rows is repeating, not a watermark). Rejected images
 return `(0, 0.0)`.
 

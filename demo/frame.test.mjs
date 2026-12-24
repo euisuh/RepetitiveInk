@@ -95,3 +95,16 @@ test("decoder constants match the FORMAT.md table", () => {
     assert.ok(source.includes("matches / size < 0.85"));
     assert.ok(source.includes("2_000_000 + 8 * size"));
 });
+
+test("narrow crop with unknown source width is not decoded (CLI-only, README)", () => {
+    const folder = new URL("../tests/fixtures/", import.meta.url);
+    const { width, height, text } = JSON.parse(readFileSync(new URL("frames.json", folder), "utf8"))
+        .find(c => c.name === "narrow-tall");
+    const packed = readFileSync(new URL("narrow-tall.bits", folder));
+    const pixels = image(width, height);
+    for (let bit = 0; bit < 3 * width * height; bit++) {
+        pixels.data[bit + Math.floor(bit / 3)] = (packed[bit >> 3] >> (7 - bit % 8)) & 1;
+    }
+    assert.equal(extract(pixels), null);
+    assert.equal(extract(pixels, 401), text);
+});

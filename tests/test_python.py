@@ -151,6 +151,22 @@ class InteroperabilityTests(unittest.TestCase):
                                 capture_output=True, text=True, cwd=ROOT / "python")
         self.assertIn("repeating LSB stream", result.stdout)
         self.assertNotIn("no repeating", result.stdout)
+        self.assertEqual(result.returncode, 0)
+        # smallest lag, not a multiple of the period
+        self.assertEqual(lag, 75)
+        # 5% LSB noise still scores as a stream
+        with Image.open(self.output) as marked:
+            noisy = np.array(marked)
+        flips = rng.random(noisy.shape) < .05
+        Image.fromarray(noisy ^ flips.astype(np.uint8)).save(self.input)
+        self.assertGreaterEqual(detect(self.input)[1], repetitiveink.DETECT_THRESHOLD)
+        # narrow crop: rows shorter than SYNC
+        Image.fromarray(noisy[:, 3:10]).save(self.input)
+        self.assertGreaterEqual(detect(self.input)[1], repetitiveink.DETECT_THRESHOLD)
+        Image.fromarray(rng.integers(0, 256, (60, 60, 3), dtype=np.uint8)).save(self.input)
+        result = subprocess.run([sys.executable, "-m", "repetitiveink", "detect", str(self.input)],
+                                capture_output=True, text=True, cwd=ROOT / "python")
+        self.assertEqual(result.returncode, 2)
 
     def test_constants_match_format_table(self):
         table = dict(re.findall(r"^\| (.+?) \| (.+?) \|$", (ROOT / "FORMAT.md").read_text(), re.M))

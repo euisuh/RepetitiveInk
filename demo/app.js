@@ -37,7 +37,7 @@ function readCrop(decode) {
 
     const crop = context.getImageData(x, y, width, height);
     const text = extract(crop, canvas.width, period);
-    result.textContent = text === null ? "No complete frame recovered." : `Recovered ${JSON.stringify(text)}`;
+    result.textContent = text === null ? "No complete frame recovered. Crops under 32 pixels wide need the CLI: rink extract." : `Recovered ${JSON.stringify(text)}`;
     if (period) {
         const counts = coverage(period, canvas.width, { x, y, width, height });
         const covered = counts.filter(count => count > 0).length;
