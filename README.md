@@ -70,8 +70,8 @@ also check the shared [frame vectors](tests/frame-v1.txt) and
 `rink detect` reports whether the mean-centered LSBs correlate with
 themselves at some lag, which is how a framed mark shows up before any text is
 decoded (about 0 for unmarked images, near 1.0 when marked). Flat images score
-0. On crops the lag is not a frame period; trust only the score. Crops and
-lossy re-encoding lower the score.
+0. Images whose content repeats (gradients, identical rows) also score 0: a result needs a sync hit and a non-repeating second bit plane. On crops the lag is not a frame period; trust only the score. Crops and
+lossy re-encoding lower the score. The browser demo recovers crops from other editors by estimating the row shift when the source width is unknown.
 Use `--marker` with `--legacy-length` when a legacy image uses a marker other than `1010101`.
 Python returns ASCII text, so `--legacy-length` requires a multiple of seven.
 MATLAB’s `extractWatermark` returns bits and accepts any positive bit count.

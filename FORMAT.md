@@ -51,14 +51,26 @@ language has a test that checks its source against this table.
    can also prioritize the period it just embedded.
 3. A rectangular crop retains the original stride between row starts.
    The frame phase advances by that stride modulo the period. The browser
-   uses the known source width for crops made in the demo. Python and MATLAB
-   estimate the shift from adjacent rows. For narrow crops they can test shift
+   uses the known source width for crops made in the demo. Python, MATLAB and
+   the browser (when the source width is unknown) estimate the shift from
+   adjacent rows. For narrow crops they can test shift
    and length on a sample, then confirm with all rows. Rows with unambiguous
    headers can also identify their own phase.
 4. Vote at each position and require at least two observations with a clear
    majority. A candidate needs a unique header, at least 85% agreement across
    the crop, and a valid CRC. Unmatched rows contribute to the denominator.
    Search stops when the work budget runs out.
+
+## Detection
+
+Only Python's `detect` is normative; MATLAB `detectPeriod` is a per-row
+heuristic and may disagree. `detect` takes the lowest bit of the first 100000
+raveled samples, tests lags from 47 to 1825, and picks the lag with the
+highest mean-centered correlation. A score of at least 0.9 counts as a stream
+only if the LSB stream contains a `SYNC` hit and the second-lowest bit plane
+does not correlate at 0.9 or more at that lag (otherwise image content such as
+a gradient or repeated rows is repeating, not a watermark). Rejected images
+return `(0, 0.0)`.
 
 Legacy extraction takes the marker and payload length from the caller.
 It also measures agreement across the whole crop and can return unknown

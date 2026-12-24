@@ -131,6 +131,14 @@ class InteroperabilityTests(unittest.TestCase):
         Image.fromarray(flat).save(self.input)
         self.assertLess(detect(self.input)[1], repetitiveink.DETECT_THRESHOLD)
 
+    def test_detect_rejects_content_repetition(self):
+        gradient = np.tile(np.arange(200, dtype=np.uint8)[None, :, None], (200, 1, 3))
+        Image.fromarray(gradient).save(self.input)
+        self.assertEqual(detect(self.input), (0, 0.0))
+        row = np.random.default_rng(2).integers(0, 256, (1, 200, 3), dtype=np.uint8)
+        Image.fromarray(np.repeat(row, 150, axis=0)).save(self.input)
+        self.assertEqual(detect(self.input), (0, 0.0))
+
     def test_detect_flags_repeating_lsbs(self):
         rng = np.random.default_rng(0)
         Image.fromarray(rng.integers(0, 256, (60, 60, 3), dtype=np.uint8)).save(self.input)

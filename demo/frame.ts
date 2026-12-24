@@ -60,6 +60,36 @@ export function extract(image: Pixels, sourceWidth = image.width, knownPeriod = 
     let window = 0;
     const header = parseInt(sync, 2);
 
+    // Mirrors Python _row_scores: the offset where row r+1 matches row r best, mod period.
+    const rowShift = (period: number): number | null => {
+        const maxOffset = Math.min(period - 1, width - 16);
+        if (image.height < 2 || maxOffset < 0) return null;
+        const pairs = Math.min(16, image.height - 1);
+        let top = 0;
+        const scores = new Map<number, number>();
+        for (let offset = -maxOffset; offset <= maxOffset; offset++) {
+            const first = Math.max(0, -offset);
+            const last = Math.min(width, width - offset) - 1;
+            const samples = Math.min(256, last - first + 1);
+            let equal = 0;
+            let total = 0;
+            for (let pair = 0; pair < pairs; pair++) {
+                const row = pairs === 1 ? 0 : Math.round(pair * (image.height - 2) / (pairs - 1));
+                for (let step = 0; step < samples; step++) {
+                    const column = first + (samples === 1 ? 0 : Math.floor(step * (last - first) / (samples - 1)));
+                    equal += Number(read(row * width + column + offset) === read((row + 1) * width + column));
+                    total++;
+                }
+            }
+            scores.set(offset, equal / total);
+            top = Math.max(top, equal / total);
+        }
+        if (top < 0.85) return null;
+        const phases = new Set<number>();
+        for (const [offset, score] of scores) if (score >= top - 0.01) phases.add(((offset % period) + period) % period);
+        return phases.size === 1 ? [...phases][0] : null;
+    };
+
     // A full image can have a header crossing row boundaries.
     for (let index = 0; index < size; index++) {
         const column = index % width;
@@ -100,32 +130,38 @@ export function extract(image: Pixels, sourceWidth = image.width, knownPeriod = 
         if (budget < size) break;
         budget -= size;
         const period = 40 + 7 * count;
-        const zeros = new Uint32Array(period);
-        const ones = new Uint32Array(period);
-        for (let row = 0; row < image.height; row++) {
-            for (let column = 0; column < width; column++) {
-                const position = (row * stride + column) % period;
-                (read(row * width + column) ? ones : zeros)[position]++;
+        const marker = sync + binary(count, 8);
+        const strides = [stride];
+        // Unknown source width: estimate the per-row phase shift from adjacent rows.
+        const shift = stride === width ? rowShift(period) : null;
+        if (shift !== null && shift !== stride % period) strides.push(shift);
+        for (const rowStride of strides) {
+            const zeros = new Uint32Array(period);
+            const ones = new Uint32Array(period);
+            for (let row = 0; row < image.height; row++) {
+                for (let column = 0; column < width; column++) {
+                    const position = (row * rowStride + column) % period;
+                    (read(row * width + column) ? ones : zeros)[position]++;
+                }
+            }
+            let bits = "";
+            let matches = 0;
+            for (let position = 0; position < period; position++) {
+                bits += zeros[position] + ones[position] < 2 || zeros[position] === ones[position]
+                    ? "?" : Number(ones[position] > zeros[position]);
+                matches += Math.max(ones[position], zeros[position]);
+            }
+            if (matches / size < 0.85 || matches <= agreement || bits.includes("?")) continue;
+            const wrapped = bits + bits.slice(0, 31);
+            const start = wrapped.indexOf(marker);
+            if (start < 0 || wrapped.indexOf(marker, start + 1) >= 0) continue;
+            const text = decode(bits.slice(start) + bits.slice(0, start));
+            if (text !== null) {
+                best = text;
+                agreement = matches;
             }
         }
-        let bits = "";
-        let matches = 0;
-        for (let position = 0; position < period; position++) {
-            bits += zeros[position] + ones[position] < 2 || zeros[position] === ones[position]
-                ? "?" : Number(ones[position] > zeros[position]);
-            matches += Math.max(ones[position], zeros[position]);
-        }
-        if (matches / size < 0.85 || matches <= agreement || bits.includes("?")) continue;
-        const marker = sync + binary(count, 8);
-        const wrapped = bits + bits.slice(0, 31);
-        const start = wrapped.indexOf(marker);
-        if (start < 0 || wrapped.indexOf(marker, start + 1) >= 0) continue;
-        const text = decode(bits.slice(start) + bits.slice(0, start));
-        if (text !== null) {
-            best = text;
-            agreement = matches;
-            if (matches === size) break;
-        }
+        if (agreement === size) break;
     }
     return best;
 }

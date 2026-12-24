@@ -51,6 +51,19 @@ test("decodes shared noisy and narrow crops and rejects a bad CRC", () => {
     }
 });
 
+test("recovers noisy crops when the source width is unknown", () => {
+    const folder = new URL("../tests/fixtures/", import.meta.url);
+    const cases = JSON.parse(readFileSync(new URL("frames.json", folder), "utf8"));
+    for (const { name, width, height, text } of cases.filter(c => c.name.startsWith("crop-noise"))) {
+        const packed = readFileSync(new URL(name + ".bits", folder));
+        const pixels = image(width, height);
+        for (let bit = 0; bit < 3 * width * height; bit++) {
+            pixels.data[bit + Math.floor(bit / 3)] = (packed[bit >> 3] >> (7 - bit % 8)) & 1;
+        }
+        assert.equal(extract(pixels), text, name);
+    }
+});
+
 test("rejects crop voting below two frames while allowing an exact single frame", () => {
     const vectors = readFileSync(new URL("../tests/frame-v1.txt", import.meta.url), "utf8").trim().split(/\r?\n/);
     const crop = image(10, 3);

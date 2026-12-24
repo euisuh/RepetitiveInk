@@ -212,6 +212,12 @@ def _vote(rows, period, marker, correlations=None, budget=None):
     return frame, agreement
 
 
+def _correlation(bits, lag):
+    a, b = bits[lag:], bits[:-lag]
+    denom = np.sqrt(np.dot(a, a) * np.dot(b, b))
+    return np.dot(a, b) / denom if denom > 1e-9 else 0.0
+
+
 def detect(input_path):
     """Find a repeating LSB stream without decoding it.
 
@@ -221,21 +227,28 @@ def detect(input_path):
     because correlation is undefined. On crops the lag is not a frame period
     (row breaks create stride lags); only the score is reliable. A chi-square
     pairs-of-values test does not work here: the frame is not bit-balanced.
+    Image content that repeats (gradients, identical rows) also repeats the
+    LSBs, so a result needs a SYNC hit in the LSB stream and a second-lowest
+    bit plane that does not repeat at the same lag; otherwise (0, 0.0).
     """
-    bits = (_pixels(input_path).ravel()[:DETECT_SAMPLES] & 1).astype(np.float64)
+    samples = _pixels(input_path).ravel()[:DETECT_SAMPLES]
+    bits = (samples & 1).astype(np.float64)
     lags = range(OVERHEAD + 7, min(MAX_PERIOD, bits.size // 2) + 1)
     if not lags:
         raise ValueError("Image too small to test for repetition")
+    raw = bits.astype(np.uint8) + ord("0")
     bits -= bits.mean()
     if np.dot(bits, bits) < 1e-9:
         return 0, 0.0
-    scores = []
-    for lag in lags:
-        a, b = bits[lag:], bits[:-lag]
-        denom = np.sqrt(np.dot(a, a) * np.dot(b, b))
-        scores.append(np.dot(a, b) / denom if denom > 1e-9 else 0.0)
+    scores = [_correlation(bits, lag) for lag in lags]
     best = int(np.argmax(scores))
-    return lags[best], float(scores[best])
+    lag, score = lags[best], float(scores[best])
+    if score >= DETECT_THRESHOLD:
+        plane = ((samples >> 1) & 1).astype(np.float64)
+        plane -= plane.mean()
+        if SYNC not in raw.tobytes() or _correlation(plane, lag) >= DETECT_THRESHOLD:
+            return 0, 0.0
+    return lag, score
 
 
 def extract(input_path, legacy_length=None, marker="1010101"):
