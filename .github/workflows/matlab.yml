@@ -27,6 +27,22 @@ jobs:
             output = evalc("run(fullfile(folder, 'compare_extractors.m'))");
             writelines(splitlines(string(output)), fullfile(folder, 'matlab.txt'));
       - run: python tools/benchmark.py --matlab-results "$RUNNER_TEMP/rink-benchmark"
+      - name: MATLAB embeds RGB and grayscale PNGs
+        uses: matlab-actions/run-command@37b454c384483087929a3d652be474ba585a9659 # v2
+        with:
+          command: >-
+            folder = fullfile(getenv('RUNNER_TEMP'), 'matlab-embed');
+            mkdir(folder);
+            rgb = uint8(randi([0 255], 64, 64, 3));
+            imwrite(rgb, fullfile(folder, 'rgb-in.png'));
+            imwrite(rgb(:,:,1), fullfile(folder, 'gray-in.png'));
+            embedText(fullfile(folder, 'rgb-in.png'), 'Hello from MATLAB', fullfile(folder, 'rgb.png'));
+            embedText(fullfile(folder, 'gray-in.png'), 'Hello from MATLAB', fullfile(folder, 'gray.png'));
+      - name: Python extracts MATLAB-embedded images
+        run: |
+          for name in rgb gray; do
+            test "$(rink extract "$RUNNER_TEMP/matlab-embed/$name.png")" = "Hello from MATLAB"
+          done
   python:
     runs-on: ubuntu-latest
     strategy:

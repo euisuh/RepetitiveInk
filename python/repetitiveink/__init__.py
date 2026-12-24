@@ -15,6 +15,9 @@ LOSSLESS = {".tif", ".tiff", ".png"}
 BLIND_SEARCH_BITS = 4096
 VOTE_BATCH = 65536
 MIN_AGREEMENT = .85
+DETECT_SAMPLES = 100_000
+DETECT_THRESHOLD = .3  # LSB noise p scores about (1-2p)^2; unmarked images score near 0
+PLANE_THRESHOLD = .9
 
 
 def _frame(text):
@@ -32,7 +35,7 @@ def _pixels(path):
     with Image.open(path) as image:
         if max(image.size) > 1_000_000 or image.width * image.height > 32_000_000:
             raise ValueError("Image exceeds the supported dimensions")
-        if image.mode not in {"L", "RGB", "RGBA"} or "transparency" in image.info:
+        if image.mode not in {"L", "LA", "RGB", "RGBA"} or "transparency" in image.info:
             raise ValueError("Use an opaque 8-bit grayscale or RGB image")
         if image.format == "PNG":
             # Pillow can expose a 16-bit RGB PNG as RGB before decoding.
@@ -45,10 +48,10 @@ def _pixels(path):
         if image.format == "TIFF" and any(
                 depth != 8 for depth in image.tag_v2.get(258, (1,))):
             raise ValueError("Use an opaque 8-bit grayscale or RGB image")
-        if image.mode == "RGBA":
+        if image.mode in {"LA", "RGBA"}:
             if image.getchannel("A").getextrema() != (255, 255):
                 raise ValueError("Use an opaque 8-bit grayscale or RGB image")
-            image = image.convert("RGB")
+            image = image.convert(image.mode[:-1])
         return np.array(image)
 
 
@@ -210,6 +213,50 @@ def _vote(rows, period, marker, correlations=None, budget=None):
     return frame, agreement
 
 
+def _correlation(bits, lag):
+    a, b = bits[lag:], bits[:-lag]
+    denom = np.sqrt(np.dot(a, a) * np.dot(b, b))
+    return np.dot(a, b) / denom if denom > 1e-9 else 0.0
+
+
+def detect(input_path):
+    """Find a repeating LSB stream without decoding it.
+
+    Returns (lag, score): the lag in raveled samples whose mean-centered LSBs
+    correlate best with themselves (Pearson, -1..1). Unmarked images score near
+    0, a repeated frame near 1. Flat LSBs (constant planes) return (0, 0.0)
+    because correlation is undefined. On crops the lag is not a frame period
+    (row breaks create stride lags); only the score is reliable. A chi-square
+    pairs-of-values test does not work here: the frame is not bit-balanced.
+    Image content that repeats (gradients, identical rows) also repeats the
+    LSBs, so a result needs a SYNC hit in the LSB stream and a second-lowest
+    bit plane that does not repeat at the same lag; otherwise (0, 0.0). The SYNC
+    hit is skipped when a row holds fewer than 24 samples (it cannot fit).
+    The lag is the smallest one within 0.02 of the best score, not a multiple.
+    """
+    pixels = _pixels(input_path)
+    row_samples = pixels.size // pixels.shape[0]
+    samples = pixels.ravel()[:DETECT_SAMPLES]
+    bits = (samples & 1).astype(np.float64)
+    lags = range(OVERHEAD + 7, min(MAX_PERIOD, bits.size // 2) + 1)
+    if not lags:
+        raise ValueError("Image too small to test for repetition")
+    raw = bits.astype(np.uint8) + ord("0")
+    bits -= bits.mean()
+    if np.dot(bits, bits) < 1e-9:
+        return 0, 0.0
+    scores = [_correlation(bits, lag) for lag in lags]
+    best = int(np.argmax(np.array(scores) >= max(scores) - .02))
+    lag, score = lags[best], float(scores[best])
+    if score >= DETECT_THRESHOLD:
+        plane = ((samples >> 1) & 1).astype(np.float64)
+        plane -= plane.mean()
+        if ((row_samples >= 24 and SYNC not in raw.tobytes())
+                or _correlation(plane, lag) >= PLANE_THRESHOLD):
+            return 0, 0.0
+    return lag, score
+
+
 def extract(input_path, legacy_length=None, marker="1010101"):
     """Recover text, optionally using the original marker and payload bit count."""
     pixels = _pixels(input_path)
@@ -223,7 +270,7 @@ def extract(input_path, legacy_length=None, marker="1010101"):
             frame, agreement = _vote(rows, period, marker)
             payload = frame[len(marker):]
             markers = list(_starts(frame + frame[:len(marker) - 1], marker))
-            if agreement >= .85 and markers == [0] and payload.strip(b"?"):
+            if agreement >= MIN_AGREEMENT and markers == [0] and payload.strip(b"?"):
                 return "".join("?" if b"?" in bits else chr(int(bits, 2))
                                for bits in (payload[i:i + 7] for i in range(0, len(payload), 7)))
     else:
@@ -273,14 +320,25 @@ def main():
     reader = commands.add_parser("extract")
     reader.add_argument("input")
     reader.add_argument("--legacy-length", type=int, metavar="BITS")
-    reader.add_argument("--marker", default="1010101")
+    reader.add_argument("--marker")
+    scanner = commands.add_parser("detect", help="Report whether the LSBs repeat like an embedded frame")
+    scanner.add_argument("input")
     reader.add_argument("--raw", action="store_true", help="Print ASCII control characters verbatim")
     args = parser.parse_args()
+    if args.command == "extract" and args.legacy_length is None and args.marker is not None:
+        parser.error("--marker requires --legacy-length")
     try:
         if args.command == "embed":
             embed(args.input, args.text, args.output)
+        elif args.command == "detect":
+            lag, match = detect(args.input)
+            found = match >= DETECT_THRESHOLD
+            print(f"lag={lag} score={match:.3f} "
+                  + ("repeating LSB stream" if found else "no repeating LSB stream"))
+            if not found:
+                parser.exit(2)
         else:
-            text = extract(args.input, args.legacy_length, args.marker)
+            text = extract(args.input, args.legacy_length, args.marker or "1010101")
             print(text if args.raw else re.sub(r"[\x00-\x1f\x7f]",
                                                lambda match: f"\\x{ord(match[0]):02x}", text))
     except (OSError, ValueError, Image.DecompressionBombError) as error:
