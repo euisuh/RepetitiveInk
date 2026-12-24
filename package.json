@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "devDependencies": {
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   },
   "scripts": {
     "build": "tsc --strict --target ES2022 --module ES2022 --outDir dist/demo demo/frame.ts",
