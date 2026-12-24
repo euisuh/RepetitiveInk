@@ -122,6 +122,15 @@ class InteroperabilityTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn("--marker requires --legacy-length", result.stderr)
 
+    def test_detect_ignores_flat_images(self):
+        Image.fromarray(np.full((100, 100, 3), 128, np.uint8)).save(self.input)
+        self.assertEqual(detect(self.input), (0, 0.0))
+        rng = np.random.default_rng(1)
+        flat = np.full((200, 200, 3), 128, np.uint8)
+        flat[:5] = rng.integers(0, 256, (5, 200, 3), dtype=np.uint8)
+        Image.fromarray(flat).save(self.input)
+        self.assertLess(detect(self.input)[1], repetitiveink.DETECT_THRESHOLD)
+
     def test_detect_flags_repeating_lsbs(self):
         rng = np.random.default_rng(0)
         Image.fromarray(rng.integers(0, 256, (60, 60, 3), dtype=np.uint8)).save(self.input)

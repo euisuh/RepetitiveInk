@@ -215,16 +215,25 @@ def _vote(rows, period, marker, correlations=None, budget=None):
 def detect(input_path):
     """Find a repeating LSB stream without decoding it.
 
-    Returns (lag, match): the lag in samples (a frame period or a multiple)
-    whose LSBs agree best with themselves. Unmarked images score near .5, a
-    repeated frame scores near 1. A chi-square pairs-of-values test does not
-    work here: the frame is not bit-balanced, so it fails to equalize pairs.
+    Returns (lag, score): the lag in raveled samples whose mean-centered LSBs
+    correlate best with themselves (Pearson, -1..1). Unmarked images score near
+    0, a repeated frame near 1. Flat LSBs (constant planes) return (0, 0.0)
+    because correlation is undefined. On crops the lag is not a frame period
+    (row breaks create stride lags); only the score is reliable. A chi-square
+    pairs-of-values test does not work here: the frame is not bit-balanced.
     """
-    bits = (_pixels(input_path).ravel()[:DETECT_SAMPLES] & 1).astype(np.int8)
+    bits = (_pixels(input_path).ravel()[:DETECT_SAMPLES] & 1).astype(np.float64)
     lags = range(OVERHEAD + 7, min(MAX_PERIOD, bits.size // 2) + 1)
     if not lags:
         raise ValueError("Image too small to test for repetition")
-    scores = [np.mean(bits[lag:] == bits[:-lag]) for lag in lags]
+    bits -= bits.mean()
+    if np.dot(bits, bits) < 1e-9:
+        return 0, 0.0
+    scores = []
+    for lag in lags:
+        a, b = bits[lag:], bits[:-lag]
+        denom = np.sqrt(np.dot(a, a) * np.dot(b, b))
+        scores.append(np.dot(a, b) / denom if denom > 1e-9 else 0.0)
     best = int(np.argmax(scores))
     return lags[best], float(scores[best])
 
@@ -242,7 +251,7 @@ def extract(input_path, legacy_length=None, marker="1010101"):
             frame, agreement = _vote(rows, period, marker)
             payload = frame[len(marker):]
             markers = list(_starts(frame + frame[:len(marker) - 1], marker))
-            if agreement >= .85 and markers == [0] and payload.strip(b"?"):
+            if agreement >= MIN_AGREEMENT and markers == [0] and payload.strip(b"?"):
                 return "".join("?" if b"?" in bits else chr(int(bits, 2))
                                for bits in (payload[i:i + 7] for i in range(0, len(payload), 7)))
     else:
@@ -304,7 +313,7 @@ def main():
             embed(args.input, args.text, args.output)
         elif args.command == "detect":
             lag, match = detect(args.input)
-            print(f"lag={lag} match={match:.3f} "
+            print(f"lag={lag} score={match:.3f} "
                   + ("repeating LSB stream" if match >= DETECT_THRESHOLD else "no repeating LSB stream"))
         else:
             text = extract(args.input, args.legacy_length, args.marker or "1010101")
