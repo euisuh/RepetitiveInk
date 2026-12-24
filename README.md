@@ -60,13 +60,17 @@ python -m pip install .
 rink embed assets/input_image.tif "Your text, including U" marked.png
 rink extract marked.png
 rink extract assets/output5.tif --legacy-length 308
+rink detect marked.png
 ```
 
 The Python CLI reads and writes the same framed format as MATLAB. Both test
 suites decode the committed legacy TIFFs. The browser, Python, and MATLAB
 also check the shared [frame vectors](tests/frame-v1.txt) and
 [crop fixtures](tests/fixtures/frames.json).
-Use `--marker` when a legacy image uses a marker other than `1010101`.
+`rink detect` reports whether the LSBs repeat at some lag, which is how a
+framed mark shows up before any text is decoded (about 0.5 for unmarked
+images, near 1.0 when marked). Crops and lossy re-encoding lower the score.
+Use `--marker` with `--legacy-length` when a legacy image uses a marker other than `1010101`.
 Python returns ASCII text, so `--legacy-length` requires a multiple of seven.
 MATLAB’s `extractWatermark` returns bits and accepts any positive bit count.
 Use `python -m repetitiveink` as an alternative to `rink`. Extraction prints

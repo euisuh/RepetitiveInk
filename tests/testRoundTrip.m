@@ -300,3 +300,18 @@ function testWidePeriodDetection(testCase)
     embedText(output, 'U', output);
     verifyEqual(testCase, detectPeriod(output), 47);
 end
+
+function testDecoderParametersMatchFormat(testCase)
+    root = fileparts(fileparts(mfilename('fullpath')));
+    format = fileread(fullfile(root, 'FORMAT.md'));
+    vote = fileread(fullfile(root, 'private', 'voteFrame.m'));
+    extract = fileread(fullfile(root, 'extractText.m'));
+    verifySubstring(testCase, format, '| Minimum agreement | 0.85 |');
+    verifySubstring(testCase, format, '| Work budget | `2000000 + 8 * samples` |');
+    verifySubstring(testCase, format, '| Vote batch size | 65536 |');
+    verifySubstring(testCase, format, '| 4096 |');
+    verifySubstring(testCase, vote, 'score >= 0.85');
+    verifySubstring(testCase, vote, '1:65536:width');
+    verifySubstring(testCase, vote, 'floor(4096/width)');
+    verifySubstring(testCase, extract, 'budget = 2000000 + 8*numel(rows)');
+end

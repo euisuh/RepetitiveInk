@@ -91,6 +91,14 @@ get("embed").addEventListener("submit", event => {
         const marked = new ImageData(original.data.slice(), original.width, original.height);
         period = embed(marked, get("message").value);
         context.putImageData(marked, 0, 0);
+        const readback = context.getImageData(0, 0, marked.width, marked.height).data;
+        if (readback.some((value, index) => value !== marked.data[index])) {
+            period = 0;
+            get("download").disabled = true;
+            status.textContent = "Browser altered pixel data (canvas privacy protection); results unreliable.";
+            readCrop(true);
+            return;
+        }
         get("download").disabled = false;
         status.textContent = `Embedded a ${period}-bit frame. Drag on the image to try a crop.`;
         readCrop(true);

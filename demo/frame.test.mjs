@@ -73,3 +73,12 @@ test("uses the known period when a 33-bit row contains no header", () => {
     }
     assert.equal(extract(cropped, source.width, period), "Hello world");
 });
+
+test("decoder constants match the FORMAT.md table", () => {
+    const format = readFileSync(new URL("../FORMAT.md", import.meta.url), "utf8");
+    const source = readFileSync(new URL("../demo/frame.ts", import.meta.url), "utf8");
+    assert.match(format, /\| Minimum agreement \| 0\.85 \|/);
+    assert.match(format, /\| Work budget \| `2000000 \+ 8 \* samples` \|/);
+    assert.ok(source.includes("matches / size < 0.85"));
+    assert.ok(source.includes("2_000_000 + 8 * size"));
+});

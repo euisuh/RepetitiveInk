@@ -5,6 +5,10 @@ function image = readWatermarkImage(path)
         error('RepetitiveInk:UnsupportedImage', 'Image exceeds the supported dimensions.');
     end
     if any(strcmpi(info(1).Format, {'png', 'ico', 'cur'}))
+        if strcmpi(info(1).Format, 'png') && isfield(info, 'Transparency') && ...
+                strcmpi(info(1).Transparency, 'simple')
+            error('RepetitiveInk:UnsupportedImage', 'Image transparency is unsupported.');
+        end
         [image, map, alpha] = imread(path);
         if ~isempty(alpha) && (~isa(alpha, 'uint8') || any(alpha(:) ~= 255))
             error('RepetitiveInk:UnsupportedImage', 'Image transparency is unsupported.');

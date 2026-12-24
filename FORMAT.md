@@ -19,6 +19,28 @@ was 1. There is no reflection or final XOR. The period is `40 + 7 * length`
 channel samples. Embedding requires room for one full frame, and the sync and
 length together must be unique within the circular frame.
 
+## Input images
+
+Accepted: 8-bit grayscale (`L`), RGB, and grayscale or RGB with an alpha
+channel that is 255 everywhere (`LA`, `RGBA`); alpha is dropped. Rejected:
+indexed, 16-bit, any non-opaque alpha, and PNG `tRNS` transparency.
+Python and MATLAB follow this rule, except that MATLAB cannot read an
+opaque RGBA TIFF. Dimensions are capped at 1,000,000 per side and 32 million
+pixels. The Python tests cover `L`, `LA`, `RGB` and `RGBA`.
+
+## Decoder parameters
+
+Python (`python/repetitiveink/__init__.py`), the browser (`demo/frame.ts`) and
+MATLAB (`private/voteFrame.m`, `extractText.m`) must use these values. Each
+language has a test that checks its source against this table.
+
+| Parameter | Value |
+| --- | --- |
+| Minimum agreement | 0.85 |
+| Work budget | `2000000 + 8 * samples` |
+| Blind-search sample bits (crop narrower than the header) | 4096 |
+| Vote batch size | 65536 |
+
 ## Recovery
 
 1. Check for an exact periodic stream containing a CRC-valid frame. A single

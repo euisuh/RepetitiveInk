@@ -3,6 +3,7 @@
 import csv
 import io
 from pathlib import Path
+import re
 import runpy
 import struct
 import subprocess
@@ -16,7 +17,8 @@ import zlib
 import numpy as np
 from PIL import Image
 
-from repetitiveink import _row_scores, _vote, embed, extract
+import repetitiveink
+from repetitiveink import _row_scores, _vote, detect, embed, extract
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXT = "Watermark and Copyright by Euisuh John Jeong"
@@ -101,6 +103,46 @@ class InteroperabilityTests(unittest.TestCase):
         rgba.save(self.input)
         with self.assertRaisesRegex(ValueError, "opaque 8-bit"):
             extract(self.input)
+
+    def test_input_modes(self):
+        for mode, color in (("L", 0), ("LA", (0, 255)), ("RGB", (0, 0, 0)), ("RGBA", (0, 0, 0, 255))):
+            with self.subTest(mode=mode):
+                Image.new(mode, (64, 16), color).save(self.input)
+                embed(self.input, "Hello", self.output)
+                self.assertEqual(extract(self.output), "Hello")
+                Image.new(mode, (64, 16), color[:-1] + (254,) if mode.endswith("A") else color).save(self.input)
+                if mode.endswith("A"):
+                    with self.assertRaisesRegex(ValueError, "opaque 8-bit"):
+                        extract(self.input)
+
+    def test_marker_requires_legacy_length(self):
+        for args in (["--marker", "1100"], ["--marker", "1010101"]):
+            result = subprocess.run([sys.executable, "-m", "repetitiveink", "extract", "x.png", *args],
+                                    capture_output=True, text=True, cwd=ROOT / "python")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("--marker requires --legacy-length", result.stderr)
+
+    def test_detect_flags_repeating_lsbs(self):
+        rng = np.random.default_rng(0)
+        Image.fromarray(rng.integers(0, 256, (60, 60, 3), dtype=np.uint8)).save(self.input)
+        lag, match = detect(self.input)
+        self.assertLess(match, repetitiveink.DETECT_THRESHOLD)
+        embed(self.input, "Hello", self.output)
+        lag, match = detect(self.output)
+        self.assertEqual((lag % 75, match), (0, 1.0))
+        result = subprocess.run([sys.executable, "-m", "repetitiveink", "detect", str(self.output)],
+                                capture_output=True, text=True, cwd=ROOT / "python")
+        self.assertIn("repeating LSB stream", result.stdout)
+        self.assertNotIn("no repeating", result.stdout)
+
+    def test_constants_match_format_table(self):
+        table = dict(re.findall(r"^\| (.+?) \| (.+?) \|$", (ROOT / "FORMAT.md").read_text(), re.M))
+        self.assertEqual(float(table["Minimum agreement"]), repetitiveink.MIN_AGREEMENT)
+        self.assertEqual(int(table["Blind-search sample bits (crop narrower than the header)"]),
+                         repetitiveink.BLIND_SEARCH_BITS)
+        self.assertEqual(int(table["Vote batch size"]), repetitiveink.VOTE_BATCH)
+        self.assertEqual(table["Work budget"], "`2000000 + 8 * samples`")
+        self.assertIn("2_000_000 + 8 * rows.size", (ROOT / "python/repetitiveink/__init__.py").read_text())
 
     def test_rejects_16_bit_rgb_png(self):
         def chunk(kind, data):
