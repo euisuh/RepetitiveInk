@@ -162,6 +162,9 @@ GitHub Actions runs MATLAB and Python 3.11/3.13 tests on pushes and pull request
 
 ## Sample images
 
+The samples show a synthetic landscape. With the Python package installed,
+`python tools/generate_assets.py` regenerates everything in `assets/`.
+
 Input, 960x600 RGB (`assets/input_image.tif`):
 
 ![input-image](assets/input_image.jpg)
@@ -175,9 +178,8 @@ changes pixel values by up to 128 (versus 1 for the LSB version):
 
 ![output-msb](assets/output_msb.jpg)
 
-`output_lsb.tif` and `output_msb.tiff` come from an earlier version of the code
-with a different watermark; the MSB variant is not in this repository and
-`main.m` does not regenerate either file.
+`output_lsb.tif` and `output_msb.tiff` reproduce an earlier version of the
+code with a different watermark. `main.m` does not regenerate either file.
 
 JPEG previews of the committed legacy crops:
 
